@@ -369,15 +369,9 @@ async fn tick(shared: &Shared) {
 
     let first = !state.day.committed;
     let (title, body) = if first {
-        (
-            "Good morning — reflect today?",
-            "Confirm today's rhythm",
-        )
+        ("Good morning — reflect today?", "Confirm today's rhythm")
     } else {
-        (
-            "Time for a check-in",
-            "Pick a reflection",
-        )
+        ("Time for a check-in", "Pick a reflection")
     };
     send_push(&mut state, title, body, first).await;
     state.last_sent = Some((today, due));
