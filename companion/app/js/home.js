@@ -5,7 +5,7 @@ import { getMonth, getDay, dayOf } from './db.js';
 import { reflectionToMarkdown, dayToMarkdown } from './markdown.js';
 import { registerScreen, showScreen, el, toast, copyToClipboard } from './ui.js';
 
-const TYPE_LABEL = { energy: 'Energy', questions: '5 Questions', feelings: 'Feelings' };
+const TYPE_LABEL = { energy: 'Energy', questions: '5 Questions', feelings: 'Feelings', value: 'Value' };
 // Worst energy of the day wins the calendar dot color.
 const ENERGY_RANK = { red: 3, yellow: 2, green: 1 };
 
@@ -120,6 +120,8 @@ function summaryLine(r) {
       return `5 Questions · ${r.data.doing || '—'}`;
     case 'feelings':
       return `Feelings · ${Object.keys(r.data.values ?? {}).length} tracked`;
+    case 'value':
+      return `Value · ${r.data.value ?? '—'} (${signedFeel(r.data.feel ?? 0)})`;
     default:
       return r.type;
   }
@@ -163,8 +165,17 @@ function renderDetail() {
     for (const [name, value] of Object.entries(r.data.values ?? {})) {
       parts.push(qa(name, `${value}/100`));
     }
+  } else if (r.type === 'value') {
+    if (r.data.value) parts.push(qa('Value', r.data.value));
+    if (r.data.actor) parts.push(qa('Actor', r.data.actor));
+    if (r.data.situation) parts.push(qa('Situation', r.data.situation));
+    parts.push(qa('Feel', signedFeel(r.data.feel ?? 0)));
   }
   body.replaceChildren(...parts);
+}
+
+function signedFeel(n) {
+  return n > 0 ? `+${n}` : String(n);
 }
 
 function qa(question, answer) {

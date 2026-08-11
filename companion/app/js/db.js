@@ -2,7 +2,7 @@
 // One object store "reflections", indexed by local day ("YYYY-MM-DD").
 //
 // Reflection record shape (see AGENTS.md for the contract):
-//   { id: uuid, type: 'energy'|'questions'|'feelings', at: ISO string,
+//   { id: uuid, type: 'energy'|'questions'|'feelings'|'value', at: ISO string,
 //     day: 'YYYY-MM-DD' (local), data: {...type-specific} }
 //   data:
 //     energy:    { level: 'green'|'yellow'|'red', note: string }
@@ -11,6 +11,8 @@
 //                  values: { [name: string]: 0..100 } }     // feelings snapshot (mandatory)
 //                  // legacy records may carry a 'feeling' text answer instead
 //     feelings:  { values: { [name: string]: 0..100 } }
+//     value:     { value: string, actor: string, situation: string,
+//                  feel: number -100..+100 }  // 0 = neutral, a valid record
 
 const DB_NAME = 'companion';
 const DB_VERSION = 1;

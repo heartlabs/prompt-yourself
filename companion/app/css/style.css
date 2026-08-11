@@ -190,6 +190,16 @@ textarea::placeholder, input::placeholder { color: #b5afa2; }
 .feel .x { background: none; border: none; color: #c5bfb2; font-size: 1rem; cursor: pointer; padding: 4px; }
 .feel input[type="range"] { width: 100%; accent-color: var(--accent); height: 30px; }
 
+/* ── value tracking ── */
+.val { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px 4px 14px; }
+.val.sel { border-color: var(--accent); background: #f0f4f0; }
+.val-pick { flex: 1; text-align: left; border: none; background: none; font: inherit; font-size: 0.95rem; color: var(--ink); padding: 10px 0; cursor: pointer; }
+.val.sel .val-pick { font-weight: 600; }
+.val .x { background: none; border: none; color: #c5bfb2; font-size: 1rem; cursor: pointer; padding: 6px; }
+.feel-val { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); }
+.scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.7rem; padding: 2px 2px 0; }
+.scale .zero { color: var(--ink); font-weight: 600; }
+
 /* ── settings ── */
 .set-row {
   display: flex; justify-content: space-between; align-items: center;

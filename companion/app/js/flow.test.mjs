@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootApp } from './harness.mjs';
+import { reflectionToMarkdown } from './markdown.js';
 
 
 test('home shows exactly one screen (regression: [hidden] must hide)', async () => {
@@ -15,11 +16,11 @@ test('home shows exactly one screen (regression: [hidden] must hide)', async () 
   assert.ok(app.$('#cal-title').textContent.match(/\d{4}/), 'month title has a year');
 });
 
-test('FAB opens the picker with all three reflections', async () => {
+test('FAB opens the picker with all four reflections', async () => {
   const app = await bootApp();
   await app.click('.fab');
   assert.deepEqual(app.visibleScreens(), ['screen-picker']);
-  assert.equal(app.$$('#picker-options .opt').length, 3);
+  assert.equal(app.$$('#picker-options .opt').length, 4);
 });
 
 test('energy: one tap saves, note enriches the SAME record', async () => {
@@ -639,4 +640,120 @@ test('enable notifications tells the truth when registration fails', async () =>
     calls.some((c) => c.url === '/api/subscribe' && c.method === 'POST'),
     'the subscription POST must be attempted (real base64 key)'
   );
+});
+
+// ── value tracking ──
+
+test('value: add auto-selects, mandatory fields enforced, one record saved', async () => {
+  const app = await bootApp();
+  await app.click('.fab');
+  await app.click(app.byText('.opt', 'Value tracking'));
+  assert.deepEqual(app.visibleScreens(), ['screen-value']);
+
+  // Empty list → nothing to select → refused.
+  await app.click('#value-save');
+  assert.equal(app.records().length, 0);
+  assert.match(app.$('#toast').textContent, /Pick a value/);
+
+  // Add a value: it must be auto-selected (no extra tap needed).
+  await app.type('#value-add', 'Honesty');
+  await app.submit('#value-add-form');
+  assert.equal(app.$$('#value-list .val').length, 1);
+  assert.ok(app.$('#value-list .val').classList.contains('sel'), 'added value is selected');
+
+  // Actor and situation are mandatory, enforced one at a time.
+  await app.click('#value-save');
+  assert.match(app.$('#toast').textContent, /who was involved/);
+  await app.type('#value-actor', 'my wife');
+  await app.click('#value-save');
+  assert.match(app.$('#toast').textContent, /Describe the situation/);
+  await app.type('#value-situation', 'she lied about the dinner plans');
+
+  // Feel slider: live signed readout.
+  const slider = app.$('#value-feel');
+  slider.value = '-50';
+  slider.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(app.$('#value-feel-value').textContent, '-50');
+
+  await app.click('#value-save');
+  assert.equal(app.records().length, 1);
+  const saved = app.records()[0];
+  assert.equal(saved.type, 'value');
+  assert.deepEqual(saved.data, {
+    value: 'Honesty', actor: 'my wife', situation: 'she lied about the dinner plans', feel: -50,
+  });
+  assert.deepEqual(app.visibleScreens(), ['screen-picker']);
+  assert.ok(app.byText('.opt', 'Value tracking').classList.contains('done'));
+});
+
+test('value: past actors become one-tap chips next time', async () => {
+  const app = await bootApp();
+  await app.click('.fab');
+  await app.click(app.byText('.opt', 'Value tracking'));
+  assert.equal(app.$('#chips-actor').hidden, true, 'no chips without history');
+
+  await app.type('#value-add', 'Honesty');
+  await app.submit('#value-add-form');
+  await app.type('#value-actor', 'my wife');
+  await app.type('#value-situation', 'she lied');
+  await app.click('#value-save');
+
+  // Re-enter: the past actor is offered; tapping fills the box.
+  await app.click(app.byText('.opt', 'Value tracking'));
+  assert.equal(app.$('#chips-actor').hidden, false);
+  await app.click(app.byText('#chips-actor .chip', 'my wife'));
+  assert.equal(app.$('#value-actor').value, 'my wife');
+});
+
+test('value: neutral feel (0) saves; removing a value clears the selection', async () => {
+  const app = await bootApp();
+  await app.click('.fab');
+  await app.click(app.byText('.opt', 'Value tracking'));
+
+  // A 0-feel record is valid: the slider is never touched.
+  await app.type('#value-add', 'Patience');
+  await app.submit('#value-add-form');
+  await app.type('#value-actor', 'myself');
+  await app.type('#value-situation', 'waiting for news');
+  await app.click('#value-save');
+  assert.equal(app.records().at(-1).data.feel, 0, 'untouched slider saves as neutral 0');
+
+  // Removal unselects: re-enter, remove the only value, saving is refused.
+  await app.click(app.byText('.opt', 'Value tracking'));
+  await app.click(app.$$('#value-list .x')[0]);
+  assert.equal(app.$$('#value-list .val').length, 0);
+  await app.click('#value-save');
+  assert.equal(app.records().length, 1, 'nothing new saved without a selection');
+  assert.match(app.$('#toast').textContent, /Pick a value/);
+});
+
+test('value: timeline + detail render it; markdown exports the four lines', async () => {
+  const app = await bootApp();
+  await app.click('.fab');
+  await app.click(app.byText('.opt', 'Value tracking'));
+  await app.type('#value-add', 'Honesty');
+  await app.submit('#value-add-form');
+  await app.type('#value-actor', 'my wife');
+  await app.type('#value-situation', 'she lied about the plans');
+  const slider = app.$('#value-feel');
+  slider.value = '-50';
+  slider.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await app.click('#value-save');
+
+  await app.click(app.byText('.btn.quiet', 'Back to home'));
+  assert.match(app.$('#day-timeline .what').textContent, /Honesty/);
+  await app.click('#day-timeline .row');
+  const text = app.$('#detail-body').textContent;
+  assert.match(text, /Value/);
+  assert.match(text, /Honesty/);
+  assert.match(text, /my wife/);
+  assert.match(text, /she lied about the plans/);
+  assert.match(text, /-50/);
+
+  const md = reflectionToMarkdown(app.records()[0]);
+  assert.match(md, /### .*— Value 💎/);
+  assert.match(md, /- \*\*Value:\*\* Honesty/);
+  assert.match(md, /- \*\*Actor:\*\* my wife/);
+  assert.match(md, /- \*\*Situation:\*\* she lied about the plans/);
+  assert.match(md, /- \*\*Feel:\*\* -50/);
 });

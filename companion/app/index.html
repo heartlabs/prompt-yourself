@@ -137,7 +137,7 @@
       <div class="q-title">How am I feeling?</div>
       <ul class="stack" id="q-feelings-list"></ul>
       <div class="add-row">
-        <input type="text" id="q-feeling-add" placeholder="add a feeling (any word that fits)" autocomplete="off">
+        <input type="text" id="q-feeling-add" placeholder="add a feeling" autocomplete="off">
         <button type="button" id="q-feeling-add-btn">Add</button>
       </div>
     </div>
@@ -158,11 +158,51 @@
   </header>
   <ul class="stack" id="feelings-list"></ul>
   <form id="feeling-add-form" class="add-row">
-    <input type="text" id="feeling-add" placeholder="add a feeling (any word that fits)" autocomplete="off">
+    <input type="text" id="feeling-add" placeholder="add a feeling" autocomplete="off">
     <button type="submit">Add</button>
   </form>
   <div class="spacer"></div>
   <button class="btn" id="feelings-save">Save snapshot</button>
+</section>
+
+<!-- ═══════════ VALUE TRACKING: one value + context + feel ═══════════ -->
+<section id="screen-value" hidden>
+  <header class="appbar">
+    <button class="backbtn" data-nav="screen-picker">‹ Back</button>
+    <h2>Value tracking</h2>
+    <span></span>
+  </header>
+  <div class="stack">
+    <div class="q-block">
+      <div class="q-title">Which value was at play?</div>
+      <ul class="stack" id="value-list"></ul>
+      <form id="value-add-form" class="add-row">
+        <input type="text" id="value-add" placeholder="add a value" autocomplete="off">
+        <button type="submit">Add</button>
+      </form>
+    </div>
+    <label>Who was involved?
+      <input type="text" id="value-actor" placeholder="Actor…" autocomplete="off">
+      <div class="chips" id="chips-actor" aria-label="Past actors"></div>
+    </label>
+    <label>What happened?
+      <textarea id="value-situation" rows="3" placeholder="Describe the situation…"></textarea>
+    </label>
+    <div class="q-block">
+      <div class="q-title">How do you feel about it?</div>
+      <div class="feel">
+        <div class="top">
+          <b>Feel</b>
+          <output class="feel-val" id="value-feel-value">0</output>
+        </div>
+        <input type="range" id="value-feel" min="-100" max="100" step="1" value="0" aria-label="How strongly you feel, from -100 to +100">
+        <div class="scale"><span>−100</span><span class="zero">0</span><span>+100</span></div>
+      </div>
+      <p class="center-note">0 means neutral — a value that never moves you may not be a value at all.</p>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn" id="value-save">Save reflection</button>
 </section>
 
 <!-- ═══════════ SETTINGS ═══════════ -->

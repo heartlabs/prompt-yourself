@@ -9,6 +9,7 @@ import {
   getSettings, getToday, updateToday,
   getFeelings, saveFeelings, getRecentNotes, addRecentNote,
   getRecentAnswers, addRecentAnswer,
+  getValues, saveValues,
 } from './state.js';
 import { RHYTHMS } from './schedule.js';
 import { registerScreen, showScreen, el, toast } from './ui.js';
@@ -24,6 +25,7 @@ const REFLECTIONS = [
   { type: 'energy',    emoji: '🚦', title: 'Energy check-in' },
   { type: 'questions', emoji: '🖐', title: '5 Questions' },
   { type: 'feelings',  emoji: '🌊', title: 'Feelings' },
+  { type: 'value',     emoji: '💎', title: 'Value tracking' },
 ];
 
 /** Reflection types finished in this picker session (dimmed, still tappable). */
@@ -31,6 +33,7 @@ let doneThisSession = new Set();
 let pendingEnergyRecord = null; // saved energy record awaiting its optional note
 let energyMode = 'light';       // what the energy screen is part of: standalone or the 5 Questions flow
 let questionsEnergy = null;     // tapped light, held until the questions record saves
+let selectedValue = null;       // value picked in the value-tracking selector
 
 /**
  * Guarded reflection save: a storage failure must never look like a saved
@@ -373,6 +376,119 @@ function initFeelings() {
   registerScreen('screen-feelings', { onShow: renderFeelings });
 }
 
+// ── value tracking ──
+// One standalone reflection: pick (or create) a value, who was involved, what
+// happened, and how strongly you feel about it (-100..+100, 0 = neutral and a
+// valid record — a value that never moves you may not be a value at all).
+// The value list is a persistent collection (state.js) like feelings — but
+// plain strings, no numbers — and each record snapshots the chosen name.
+
+function renderValueList() {
+  const container = document.getElementById('value-list');
+  const values = getValues();
+  container.replaceChildren(
+    ...values.map((name, index) =>
+      el(
+        'li',
+        { class: `val ${name === selectedValue ? 'sel' : ''}` },
+        el('button', {
+          class: 'val-pick',
+          'aria-pressed': String(name === selectedValue),
+          onclick: () => {
+            selectedValue = name;
+            renderValueList();
+          },
+        }, name),
+        el('button', {
+          class: 'x',
+          'aria-label': `Remove ${name}`,
+          onclick: () => {
+            values.splice(index, 1);
+            saveValues(values);
+            if (selectedValue === name) selectedValue = null;
+            renderValueList();
+          },
+        }, '✕')
+      )
+    )
+  );
+}
+
+/** Add a value (no dupes). Adding selects it — the on-the-go creation path:
+ *  "this moment was about something I don't track yet" → type → proceed.
+ *  Typing an existing value also selects it, so re-adding is harmless. */
+function addValue(name) {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const values = getValues();
+  if (!values.includes(trimmed)) {
+    values.push(trimmed);
+    saveValues(values);
+  }
+  selectedValue = trimmed;
+  renderValueList();
+}
+
+function initValue() {
+  document.getElementById('value-add-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('value-add');
+    addValue(input.value);
+    input.value = '';
+    input.focus(); // chain several adds without reaching for the input again
+  });
+
+  // Actor chips: same recent-answers store as the 5 Questions (per-field),
+  // so the mechanic is identical — no new machinery.
+  function renderActorChips() {
+    const row = document.getElementById('chips-actor');
+    const recent = getRecentAnswers('actor');
+    row.replaceChildren(
+      ...recent.map((text) =>
+        el('button', { class: 'chip', type: 'button', onclick: () => {
+          const input = document.getElementById('value-actor');
+          input.value = input.value ? `${input.value} ${text}` : text;
+          input.focus();
+        } }, text)
+      )
+    );
+    row.hidden = recent.length === 0; // no history yet — keep the form tight
+  }
+
+  const feelSlider = document.getElementById('value-feel');
+  const feelReadout = document.getElementById('value-feel-value');
+  feelSlider.addEventListener('input', () => {
+    const v = Number(feelSlider.value);
+    feelReadout.textContent = v > 0 ? `+${v}` : String(v);
+  });
+
+  document.getElementById('value-save').addEventListener('click', async () => {
+    if (!selectedValue) return toast('Pick a value first');
+    const actor = document.getElementById('value-actor').value.trim();
+    if (!actor) return toast('Name who was involved');
+    const situation = document.getElementById('value-situation').value.trim();
+    if (!situation) return toast('Describe the situation');
+    const feel = Number(feelSlider.value);
+    const saved = await saveReflection('value', { value: selectedValue, actor, situation, feel });
+    if (!saved) return; // stay on screen, input intact
+    addRecentAnswer('actor', actor);
+    finishReflection('value');
+  });
+
+  registerScreen('screen-value', {
+    onShow: () => {
+      // A fresh entry starts clean: nothing selected, slider back at 0.
+      selectedValue = null;
+      document.getElementById('value-actor').value = '';
+      document.getElementById('value-situation').value = '';
+      feelSlider.value = '0';
+      feelReadout.textContent = '0';
+      renderValueList();
+      renderActorChips();
+    },
+  });
+}
+
 // ── wiring ──
 
 export function initReflect() {
@@ -381,4 +497,5 @@ export function initReflect() {
   initEnergy();
   initQuestions();
   initFeelings();
+  initValue();
 }

@@ -79,6 +79,19 @@ export function saveFeelings(list) {
   return write('feelings', { list });
 }
 
+// ── values: persistent list of personal values (strings — no numbers) ──
+// Unlike feelings there is no slider position to remember, just the names.
+// A reflection snapshots the chosen value by name into its record, so
+// removing a value here never touches history.
+
+export function getValues() {
+  return read('values', { list: [] }).list;
+}
+
+export function saveValues(list) {
+  return write('values', { list });
+}
+
 // ── recent energy notes (one-tap chips) ──
 const MAX_RECENT_NOTES = 5;
 

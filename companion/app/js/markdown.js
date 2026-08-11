@@ -43,6 +43,17 @@ export function reflectionToMarkdown(r) {
       );
       return [`### ${time} — Feelings`, ...lines].join('\n');
     }
+    case 'value': {
+      const feel = r.data.feel ?? 0;
+      const signed = feel > 0 ? `+${feel}` : String(feel);
+      return [
+        `### ${time} — Value 💎`,
+        `- **Value:** ${r.data.value ?? ''}`,
+        `- **Actor:** ${r.data.actor ?? ''}`,
+        `- **Situation:** ${r.data.situation ?? ''}`,
+        `- **Feel:** ${signed}`,
+      ].join('\n');
+    }
     default:
       return `### ${time} — ${r.type}`;
   }

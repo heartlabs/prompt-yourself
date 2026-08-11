@@ -39,7 +39,7 @@ app/js/
   markdown.js         reflection → markdown (stable output format!)
   notify.js           foreground ticker + push subscription + server sync
   home.js             calendar + timeline + detail screens
-  reflect.js          commitment → picker → the three reflections
+  reflect.js          commitment → picker → the reflection flows
   settings.js         settings screen incl. export/import
 app/sw.js             offline cache + push display + notification actions
 server/src/main.rs    entire server: state file, HTTP API, tick loop
@@ -61,7 +61,7 @@ Changing any of these means changing **both** sides — grep before editing:
 ## Reflection record shape
 
 ```js
-{ id: uuid, type: 'energy'|'questions'|'feelings', at: ISO-8601,
+{ id: uuid, type: 'energy'|'questions'|'feelings'|'value', at: ISO-8601,
   day: 'YYYY-MM-DD' /* local date, denormalized for the day index */,
   data: {
     // energy:    { level: 'green'|'yellow'|'red', note: string }
@@ -70,12 +70,14 @@ Changing any of these means changing **both** sides — grep before editing:
     //               values: { [name: string]: 0..100 } }  // mandatory feelings snapshot
     //               (legacy records may have a 'feeling' text answer instead)
     // feelings:  { values: { [name: string]: 0..100 } }
+    // value:     { value: string, actor: string, situation: string,
+    //               feel: number -100..+100 }  // 0 = neutral, a valid record
   } }
 ```
 
 Adding a reflection type = add a section in `index.html`, an entry in
-`reflect.js REFLECTIONS`, cases in `markdown.js` + `home.js summaryLine/renderDetail`.
-Nothing else should need to change.
+`reflect.js REFLECTIONS`, cases in `markdown.js` + `home.js summaryLine/renderDetail`,
+and (only if the type has a persistent collection, like values) a store in `state.js`.
 
 ## Gotchas a future agent WILL trip over
 
