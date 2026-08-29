@@ -102,7 +102,7 @@ async function bundle(watch) {
     platform: 'browser',
     target: ['es2021'],
     format: 'cjs',
-    external: ['obsidian'],
+    external: ['obsidian', 'fs', 'path', 'os'],
     plugins: [wasmPlugin],
     sourcemap: 'inline',
     minify: !watch,

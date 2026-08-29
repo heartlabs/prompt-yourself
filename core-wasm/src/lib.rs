@@ -39,7 +39,7 @@ pub fn start() {
 
 use chrono::{DateTime, Utc};
 use prompt_yourself_core::{
-    api::chat::Chat,
+    api::chat::{Chat, ExternalJournal},
     domain::ports::journal::{JournalError, JournalPort},
     yaml_producer::FileEntry,
     OpenAiAdapter,
@@ -52,10 +52,22 @@ static API_KEY: OnceLock<String> = OnceLock::new();
 static API_BASE: OnceLock<String> = OnceLock::new();
 static CHAT: OnceLock<Mutex<Chat>> = OnceLock::new();
 
-// JS callback registered by the Obsidian plugin.
+// Journal callbacks registered by the Obsidian plugin.
 // Signature: `(sinceMs: number) => Promise<string>`
+//
+// One entry per journal: the main journal has **no** description, external
+// journals (e.g. data shared by other apps) carry one. Replaced wholesale on
+// re-registration.
 thread_local! {
-    static LOAD_ENTRIES_CALLBACK: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
+    static JOURNALS: RefCell<Vec<RegisteredJournal>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A registered journal: its `loadEntries` callback plus — for external
+/// journals — the description used as the preamble of its system message.
+#[derive(Clone)]
+struct RegisteredJournal {
+    description: Option<String>,
+    callback: js_sys::Function,
 }
 
 // Re-entrancy guard (WASM only — native stub never instantiates WasmJournalAdapter).
@@ -91,9 +103,17 @@ impl Drop for ReentryGuard {
 
 /// Adapter that calls a JS callback to load file entries.
 ///
-/// The callback is registered via [`setLoadEntriesCallback`] and must return
-/// a JSON-serialized `Vec<FileEntry>`.
-struct WasmJournalAdapter;
+/// The callback is registered via [`registerJournals`] and must return a
+/// JSON-serialized `Vec<FileEntry>`.
+struct WasmJournalAdapter {
+    callback: js_sys::Function,
+}
+
+impl WasmJournalAdapter {
+    fn new(callback: js_sys::Function) -> Self {
+        Self { callback }
+    }
+}
 
 // The adapter is only ever instantiated on WASM. On native (host-target builds
 // like `cargo check --workspace`) we provide a stub that panics — this keeps
@@ -117,13 +137,7 @@ impl JournalPort for WasmJournalAdapter {
         let since_ms = since.timestamp_millis() as f64;
 
         // Get the callback outside the async block (RefCell can't cross await)
-        let cb = LOAD_ENTRIES_CALLBACK.with(|c| c.borrow().clone());
-        let cb = cb.ok_or_else(|| {
-            JournalError::Other(
-                "loadEntries callback not set. Call setLoadEntriesCallback() before initChat()."
-                    .to_string(),
-            )
-        })?;
+        let cb = self.callback.clone();
 
         let this = JsValue::null();
         let arg = JsValue::from(since_ms);
@@ -153,21 +167,51 @@ impl JournalPort for WasmJournalAdapter {
     }
 }
 
-// ─── Setters ────────────────────────────────────────────────────────────────
+// ─── Journal registration ───────────────────────────────────────────────────
 
-/// Register a JS callback that loads file entries.
+/// Register all journals (main + external) for the chat.
 ///
-/// The callback receives a **millisecond** timestamp (Unix epoch) and must
+/// Takes an array of journal objects:
+/// ```js
+/// [
+///   { callback },                                  // main journal (no description)
+///   { description: "...", callback },              // external journal(s)
+/// ]
+/// ```
+///
+/// Every callback receives a **millisecond** timestamp (Unix epoch) and must
 /// **return a promise** that resolves to a JSON string — an array of
-/// `{path, content, lastModified}` objects.
+/// `{path, content, lastModified}` objects, only those newer than `sinceMs`.
 ///
-/// **⚠️ Re-entrancy:** The callback must **not** call back into any WASM
+/// The main journal is the entry **without** a `description`; its data feeds
+/// the main document context. Entries with a `description` become external
+/// journals — the description is rendered as the preamble of their system
+/// message. Replaces the previous list; must be called before `initChat`.
+///
+/// **⚠️ Re-entrancy:** callbacks must **not** call back into any WASM
 /// function that acquires the chat lock (e.g. `chatCompletion`,
 /// `loadInitialContext`, `setApiKey`), or a
 /// `"Re-entry detected"` error will be returned.
-#[wasm_bindgen(js_name = setLoadEntriesCallback)]
-pub fn wasm_set_load_entries_callback(cb: js_sys::Function) {
-    LOAD_ENTRIES_CALLBACK.with(|f| *f.borrow_mut() = Some(cb));
+#[wasm_bindgen(js_name = registerJournals)]
+pub fn wasm_register_journals(js: JsValue) -> Result<(), JsError> {
+    let arr = js_sys::Array::from(&js);
+    let mut journals = Vec::with_capacity(arr.length() as usize);
+    for item in arr.iter() {
+        let obj = js_sys::Object::from(item);
+        let description = js_sys::Reflect::get(&obj, &JsValue::from_str("description"))
+            .map_err(|e| JsError::new(&format!("journal entry: {:?}", e)))?
+            .as_string();
+        let callback = js_sys::Reflect::get(&obj, &JsValue::from_str("callback"))
+            .map_err(|e| JsError::new(&format!("journal entry: {:?}", e)))?
+            .dyn_into::<js_sys::Function>()
+            .map_err(|_| JsError::new("journal entry missing 'callback' function"))?;
+        journals.push(RegisteredJournal {
+            description,
+            callback,
+        });
+    }
+    JOURNALS.with(|j| *j.borrow_mut() = journals);
+    Ok(())
 }
 
 /// Set the API key (e.g. DeepSeek). Must be called before `initChat`.
@@ -187,12 +231,12 @@ pub fn wasm_set_api_base(base: &str) {
 /// Initialise (or reset) the global Chat instance with the given model.
 ///
 /// Must be called after `setApiKey` (and optionally `setApiBase` /
-/// `setLoadEntriesCallback`). Calling this again
+/// [`registerJournals`]). Calling this again
 /// discards the previous conversation history.
 ///
-/// The journal adapter uses the JS callback registered via
-/// [`setLoadEntriesCallback`] — the callback must be set **before** this
-/// function is called, or every `load_entries` call will fail.
+/// Every registered journal becomes its own [`WasmJournalAdapter`] instance:
+/// the entry without a description is the main journal, the rest are external
+/// journals.
 #[wasm_bindgen(js_name = initChat)]
 pub fn wasm_init_chat(model: &str) -> Result<(), JsError> {
     let api_key = API_KEY
@@ -206,11 +250,33 @@ pub fn wasm_init_chat(model: &str) -> Result<(), JsError> {
 
     let adapter = OpenAiAdapter::new(api_key.clone(), api_base.to_string(), model.to_string());
 
+    // One adapter per registered journal; the first entry without a
+    // description is the main journal, everything else is external.
+    let registered = JOURNALS.with(|j| j.borrow().clone());
+    let mut main_port: Option<Box<dyn JournalPort>> = None;
+    let mut external_journals: Vec<ExternalJournal> = Vec::new();
+    for journal in registered {
+        let port: Box<dyn JournalPort> = Box::new(WasmJournalAdapter::new(journal.callback));
+        match journal.description {
+            None if main_port.is_none() => main_port = Some(port),
+            description => external_journals.push(ExternalJournal {
+                description: description.unwrap_or_default(),
+                port,
+            }),
+        }
+    }
+    let main_port = main_port.ok_or_else(|| {
+        JsError::new(
+            "Main journal missing. Call registerJournals() with an entry without a description before initChat().",
+        )
+    })?;
+
     let chat = Chat::new(
         Box::new(adapter),
-        Box::new(WasmJournalAdapter),
+        main_port,
         Box::new(quest_repository::WasmQuestRepository),
         Box::new(timeline_repository::WasmTimelineRepository),
+        external_journals,
     );
 
     let _ = CHAT.set(Mutex::new(chat));

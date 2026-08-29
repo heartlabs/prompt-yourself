@@ -7,7 +7,7 @@
  * ── Architecture ─────────────────────────────────────────────────────────────
  *
  * Core logic is implemented in Rust and compiled to WASM. The Rust `Chat`
- * calls a JS callback (`setLoadEntriesCallback`) to load file entries.
+ * calls JS callbacks (`registerJournals`) to load file entries.
  *
  * Secrets (API keys) are stored in the OS keychain via Obsidian's
  * SecretStorage API (v1.11.4+). Settings are organized into profiles,

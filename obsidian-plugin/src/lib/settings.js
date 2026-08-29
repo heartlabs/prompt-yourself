@@ -1,8 +1,10 @@
-import { PluginSettingTab, Setting } from 'obsidian';
+import { PluginSettingTab, Setting, Platform } from 'obsidian';
 import { VIEW_TYPE } from './constants.js';
 import { setApiKey, setApiBase, setTestMode, clearGameData } from '../core_wasm.js';
 import { KeychainService } from './keychain.js';
 import { ProfileManager } from './profiles.js';
+import { TestConnector } from './connectors/test-connector.js';
+import { EchoJournalAdapter } from './connectors/echo-journal-adapter.js';
 
 export const DEFAULT_SETTINGS = {
   apiKey: '',
@@ -11,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   testMode: false,
   profiles: [{ id: 'default', name: 'Default', folderPath: '', testMode: false, model: 'deepseek-chat' }],
   activeProfileId: 'default',
+  syncFolderPath: '',
 };
 
 export class PromptYourselfSettingTab extends PluginSettingTab {
@@ -287,6 +290,182 @@ export class PromptYourselfSettingTab extends PluginSettingTab {
             }
           })
       );
+
+    // ── File Sharing ────────────────────────────────────────────────────
+
+    new Setting(containerEl).setName('File Sharing').setHeading();
+
+    const sharingDesc = Platform.isDesktopApp
+      ? 'Folder shared with your other apps (e.g. a folder in iCloud Drive). ' +
+        'Connectors look for files they understand inside it. Use an absolute ' +
+        'path or ~/… — only the desktop app can access paths outside the vault.'
+      : 'Folder shared with your other apps (e.g. a folder in iCloud Drive). ' +
+        'Only available on desktop — configure it there.';
+
+    let folderInputEl = null;
+    new Setting(containerEl)
+      .setName('Sync Folder')
+      .setDesc(sharingDesc)
+      .addText((text) => {
+        folderInputEl = text.inputEl;
+        text
+          .setPlaceholder('~/Library/Mobile Documents/com~apple~CloudDocs/shared')
+          .setValue(this.plugin.settings.syncFolderPath || '')
+          .onChange(async (value) => {
+            this.plugin.settings.syncFolderPath = value.trim();
+            await this.plugin.saveSettings();
+            // Re-read the connector boxes only — no full re-render, so the
+            // text input keeps focus while typing.
+            for (const box of boxes) {
+              box.refresh();
+            }
+          });
+      });
+
+    // Rebuild the chat's loadEntries callback when the sync folder is
+    // committed (blur or Enter), so a running chat picks up the new folder.
+    // Only reloads when the value actually differs from the last committed
+    // one — clicking elsewhere without editing must not wipe the chat.
+    let committedSyncFolder = this.plugin.settings.syncFolderPath || '';
+    const reloadChatIfOpen = () => {
+      const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+      for (const leaf of leaves) {
+        const view = leaf.view;
+        if (view && view.loadFolder) {
+          view.loadFolder();
+        }
+      }
+    };
+    const commitIfChanged = () => {
+      const value = (folderInputEl?.value || '').trim();
+      if (value !== committedSyncFolder) {
+        committedSyncFolder = value;
+        reloadChatIfOpen();
+      }
+    };
+    if (folderInputEl) {
+      folderInputEl.addEventListener('blur', commitIfChanged);
+      folderInputEl.addEventListener('keydown', (evt) => {
+        if (evt.key === 'Enter') {
+          commitIfChanged();
+          evt.target?.blur();
+        }
+      });
+    }
+
+
+    // Connector output boxes (bottom of the page). UI plumbing only — the
+    // connectors stay concrete implementations.
+    const plugin = this.plugin;
+    const testConnector = new TestConnector();
+    const echoConnector = new EchoJournalAdapter();
+
+    const boxes = [
+      {
+        title: `${TestConnector.name} — ${TestConnector.fileName}`,
+        render: async () => {
+          if (!Platform.isDesktopApp) {
+            return { cls: 'file-sharing-box-message', text: 'File sharing is only available in the desktop app.' };
+          }
+          const r = await testConnector.read(plugin.settings.syncFolderPath);
+          switch (r.status) {
+            case 'ok':
+              return r.content === ''
+                ? { cls: 'file-sharing-box-message', text: '(empty file)' }
+                : { pre: true, text: r.content };
+            case 'timed-out':
+            case 'placeholder':
+              return { cls: 'file-sharing-box-warning', text: r.detail };
+            case 'not-configured':
+            case 'missing-folder':
+            case 'not-a-folder':
+            case 'not-found':
+            case 'desktop-only':
+              return { cls: 'file-sharing-box-message', text: r.detail };
+            default:
+              return { cls: 'file-sharing-box-error', text: r.detail || r.status };
+          }
+        },
+      },
+      {
+        title: `${EchoJournalAdapter.name} — ${EchoJournalAdapter.subfolder}/*.yml`,
+        render: async () => {
+          if (!Platform.isDesktopApp) {
+            return { cls: 'file-sharing-box-message', text: 'File sharing is only available in the desktop app.' };
+          }
+          const r = await echoConnector.listFiles(plugin.settings.syncFolderPath);
+          switch (r.status) {
+            case 'ok': {
+              const lines = r.files.map((f) => `  ${f.path} (${f.messages} messages)`).join('\n');
+              const head = r.files.length === 1 ? '1 file detected' : `${r.files.length} files detected`;
+              return { pre: true, text: `${head}:\n${lines}` };
+            }
+            case 'no-echo-folder':
+            case 'not-configured':
+            case 'missing-folder':
+            case 'not-a-folder':
+            case 'desktop-only':
+              return { cls: 'file-sharing-box-message', text: r.detail };
+            case 'timed-out':
+              return { cls: 'file-sharing-box-warning', text: r.detail };
+            default:
+              return { cls: 'file-sharing-box-error', text: r.detail || r.status };
+          }
+        },
+      },
+    ];
+
+    for (const box of boxes) {
+      box.refresh = renderConnectorBox(containerEl, box);
+    }
+  }
+
+  /**
+   * Render one connector box (header + refresh + body) and keep it live.
+   *
+   * `config.render` must return a normalized result for the box:
+   *   { cls: 'file-sharing-box-message' | 'file-sharing-box-warning' | 'file-sharing-box-error', text }
+   * or { pre: true, text } for a scrollable <pre> with file content.
+   * The refresh button and the initial render both call it. A render token
+   * guards against stale async results overwriting newer ones.
+   */
+  renderConnectorBox(parentEl, { title, render }) {
+    const boxEl = parentEl.createDiv({ cls: 'file-sharing-box' });
+
+    const headerEl = boxEl.createEl('div', { cls: 'file-sharing-box-header' });
+    headerEl.createEl('span', { text: title });
+    headerEl.createEl('button', { text: 'Refresh', cls: 'file-sharing-refresh' })
+      .addEventListener('click', () => renderBox());
+
+    const bodyEl = boxEl.createEl('div', { cls: 'file-sharing-box-body' });
+    const showMessage = (cls, text) => {
+      bodyEl.empty();
+      bodyEl.createEl('div', { cls, text });
+    };
+
+    let token = 0;
+    async function renderBox() {
+      const myToken = ++token;
+      showMessage('file-sharing-box-message', 'Reading…');
+      let result;
+      try {
+        result = await render();
+      } catch (err) {
+        console.error('[Prompt Yourself] Connector render crashed:', err);
+        result = { cls: 'file-sharing-box-error', text: `Connector crashed: ${err.message}` };
+      }
+      if (myToken !== token) return; // superseded by a newer render
+
+      bodyEl.empty();
+      if (result.pre) {
+        bodyEl.createEl('pre', { text: result.text, cls: 'file-sharing-box-content' });
+      } else {
+        bodyEl.createEl('div', { cls: result.cls || 'file-sharing-box-message', text: result.text });
+      }
+    }
+
+    renderBox();
+    return renderBox;
   }
 
   /**

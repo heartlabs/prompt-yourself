@@ -44,6 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(journal_adapter),
         Box::new(InMemoryQuestRepository::new()),
         Box::new(InMemoryTimelineRepository::new()),
+        Vec::new(), // no external journals in the CLI
     );
 
     // Load the initial document context (loads ALL files since epoch)

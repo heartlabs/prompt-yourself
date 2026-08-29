@@ -61,9 +61,26 @@ const MAX_TOKENS: u32 = 3000;
 /// (building the YAML document context) and for incremental change detection
 /// before every `user_message`.  The trait is async so that WASM adapters
 /// can delegate to a JS callback.
+/// A secondary journal whose data is rendered into its own labeled system
+/// message, fully separate from the main journal document.
+pub struct ExternalJournal {
+    /// Explanation shown to the LLM — prefixes every system message built
+    /// from this journal's entries.
+    pub description: String,
+    /// Port that loads this journal's entries (initial full load + incremental
+    /// `since`-filtered checks, exactly like the main journal port).
+    pub port: Box<dyn JournalPort>,
+}
+
 pub struct Chat {
     history: Vec<ChatMessage>,
     document_context: Option<ChatMessage>,
+    /// External journals (e.g. data shared by other apps). Their entries are
+    /// rendered as labeled system messages in [`Self::external_contexts`].
+    external_journals: Vec<ExternalJournal>,
+    /// Rendered system messages for external journals — one per journal at
+    /// initial load, plus one per update batch when new entries appear.
+    external_contexts: Vec<ChatMessage>,
     system_prompt: String,
     openai_port: Box<dyn OpenAiPort>,
     journal: Box<dyn JournalPort>,
@@ -85,15 +102,20 @@ impl Chat {
     ///             detect file changes before every API call.
     /// `quest_repository` — the quest storage backend (in-memory or vault-backed).
     /// `timeline_repository` — records quest completions for the timeline.
+    /// `external_journals` — additional journals rendered as separate labeled
+    ///                       system messages; pass an empty vec to disable.
     pub fn new(
         openai_port: Box<dyn OpenAiPort>,
         journal: Box<dyn JournalPort>,
         quest_repository: Box<dyn QuestRepository>,
         timeline_repository: Box<dyn TimelineRepository>,
+        external_journals: Vec<ExternalJournal>,
     ) -> Self {
         Self {
             history: Vec::new(),
             document_context: None,
+            external_journals,
+            external_contexts: Vec::new(),
             system_prompt: SYSTEM_PROMPT.to_string(),
             openai_port,
             journal,
@@ -105,8 +127,8 @@ impl Chat {
 
     /// Load the initial document context from the journal and seed the AI context.
     ///
-    /// Must be called before the first `user_message`. Returns the number of files
-    /// loaded.
+    /// Must be called before the first `user_message`. Returns the number of
+    /// main journal files loaded (external journal entries are not counted).
     pub async fn load_initial_context(&mut self) -> Result<usize, ChatError> {
         let entries = self
             .journal
@@ -119,7 +141,47 @@ impl Chat {
             content: format!("Here is the document to reference:\n\n{yaml_content}"),
         });
 
+        // External journals: one labeled system message per journal. A failing
+        // external journal must not break the chat — warn and continue.
+        for ext in &self.external_journals {
+            match ext.port.load_entries(&self.last_check_time).await {
+                Ok(found) if !found.is_empty() => {
+                    self.external_contexts.push(ChatMessage::System {
+                        content: Self::render_external_journal(&ext.description, &found),
+                    });
+                }
+                Ok(_) => { /* no entries */ }
+                Err(e) => eprintln!("Warning: failed to load external journal: {e}"),
+            }
+        }
+
+        // Stamp now so the first `user_message` only picks up changes made
+        // after this initial load — otherwise everything would be re-injected
+        // as "updated" notices (for the main journal AND external journals).
+        self.stamp_now();
+
         Ok(entries.len())
+    }
+
+    /// Render an external journal's entries into its system-message block:
+    /// the journal description, then each entry as `path (timestamp)` +
+    /// content. Plain text — no YAML document wrapping; the port formats the
+    /// entry contents, this only lays them out.
+    fn render_external_journal(description: &str, entries: &[FileEntry]) -> String {
+        let mut out = String::new();
+        out.push_str(description);
+        for entry in entries {
+            let ts = entry
+                .last_modified
+                .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                .unwrap_or_else(|| "unknown time".to_string());
+            out.push_str(&format!("\n\n{} ({ts})", entry.path));
+            match &entry.content {
+                Some(content) => out.push_str(&format!("\n{content}")),
+                None => out.push_str("\n(no text content)"),
+            }
+        }
+        out
     }
 
     /// Set the last-check timestamp to the current time.
@@ -170,6 +232,7 @@ impl Chat {
         day: NaiveDate,
     ) -> Result<Vec<ChatMessage>, ChatError> {
         // ── Check for file updates since the last check ─────────────────
+        // Main journal: changed files are injected as notices (as before).
         match self.journal.load_entries(&self.last_check_time).await {
             Ok(updates) if !updates.is_empty() => {
                 self.inject_updates(updates);
@@ -179,6 +242,21 @@ impl Chat {
                 eprintln!("Warning: failed to check for file updates: {e}");
             }
         }
+
+        // External journals: new entries since the last check become a new
+        // labeled system message (the initial full load already produced the
+        // first one). The `since`-filtered port returns exactly the new stuff.
+        for ext in &self.external_journals {
+            match ext.port.load_entries(&self.last_check_time).await {
+                Ok(found) if !found.is_empty() => {
+                    self.external_contexts.push(ChatMessage::System {
+                        content: Self::render_external_journal(&ext.description, &found),
+                    });
+                }
+                Ok(_) => { /* no new entries */ }
+                Err(e) => eprintln!("Warning: failed to load external journal: {e}"),
+            }
+        }
         self.stamp_now();
 
         self.history.push(ChatMessage::User { content });
@@ -186,10 +264,12 @@ impl Chat {
         let mut turn_messages: Vec<ChatMessage> = Vec::new();
         let max_iterations: u32 = 5;
         for _ in 0..max_iterations {
-            // Build the full messages array: system prompt + document context + history
+            // Build the full messages array: system prompt + external journal
+            // context + document context + history
             let mut messages = vec![ChatMessage::System {
                 content: self.system_prompt.clone(),
             }];
+            messages.extend(self.external_contexts.clone());
             if let Some(doc_msg) = &self.document_context {
                 messages.push(doc_msg.clone());
             }
@@ -303,5 +383,54 @@ impl Chat {
 
     pub async fn game_points(&self, day: NaiveDate) -> u32 {
         self.game_service.total_points(day).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::yaml_producer::FileEntry;
+    use chrono::TimeZone;
+
+    fn entry(
+        path: &str,
+        content: Option<&str>,
+        at: Option<(i32, u32, u32, u32, u32, u32)>,
+    ) -> FileEntry {
+        FileEntry {
+            path: path.to_string(),
+            content: content.map(|c| c.to_string()),
+            last_modified: at
+                .map(|(y, mo, d, h, mi, s)| Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap()),
+        }
+    }
+
+    #[test]
+    fn render_external_journal_basic() {
+        let entries = vec![
+            entry(
+                "echo/2026-08-27-journal.yml",
+                Some("user: Hey"),
+                Some((2026, 8, 27, 17, 30, 50)),
+            ),
+            entry(
+                "echo/2026-08-27-journal.yml",
+                Some("assistant: Hey Nele"),
+                Some((2026, 8, 27, 17, 31, 3)),
+            ),
+        ];
+        let out = Chat::render_external_journal("Echo app data.", &entries);
+        assert!(out.starts_with("Echo app data."));
+        assert!(out.contains("echo/2026-08-27-journal.yml (2026-08-27T17:30:50Z)"));
+        assert!(out.contains("user: Hey"));
+        assert!(out.contains("assistant: Hey Nele"));
+    }
+
+    #[test]
+    fn render_external_journal_handles_missing_content() {
+        let entries = vec![entry("echo/2026-08-27-journal.yml", None, None)];
+        let out = Chat::render_external_journal("Label", &entries);
+        assert!(out.contains("(no text content)"));
+        assert!(out.contains("unknown time"));
     }
 }

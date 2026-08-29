@@ -1,7 +1,8 @@
 import { ItemView, MarkdownRenderer } from 'obsidian';
 import { VIEW_TYPE, QUEST_VIEW_TYPE, CHAT_MODEL } from './constants.js';
 import { buildVaultLoadCallback } from './journal-adapter.js';
-import { setLoadEntriesCallback, setQuestRepositoryCallbacks, setTimelineRepositoryCallbacks, initChat, loadInitialContext, chatCompletion, setTestMode, getTokenUsage } from '../core_wasm.js';
+import { EchoJournalAdapter } from './connectors/echo-journal-adapter.js';
+import { registerJournals, setQuestRepositoryCallbacks, setTimelineRepositoryCallbacks, initChat, loadInitialContext, chatCompletion, setTestMode, getTokenUsage } from '../core_wasm.js';
 
 export class PromptYourselfView extends ItemView {
   constructor(leaf, plugin) {
@@ -97,9 +98,20 @@ export class PromptYourselfView extends ItemView {
 
     this.updateFolderLabel();
 
-    // Register the loadEntries callback BEFORE initChat or any WASM calls
+    // Register all journals BEFORE initChat or any WASM calls. The main
+    // journal (vault) has no description; external journals pair a
+    // description (preamble of their system message) with a time-sensitive
+    // loadEntries callback: it receives `sinceMs` and returns only entries
+    // newer than that. Replaces the previous list.
     const callback = buildVaultLoadCallback(folderPath, this.app.vault);
-    setLoadEntriesCallback(callback);
+    const echoAdapter = new EchoJournalAdapter();
+    registerJournals([
+      { callback },
+      {
+        description: EchoJournalAdapter.description,
+        callback: (sinceMs) => echoAdapter.loadEntries(this.plugin.settings.syncFolderPath, sinceMs),
+      },
+    ]);
 
     // Register the quest repository callbacks BEFORE initChat
     const questRepo = this.plugin.questRepository;

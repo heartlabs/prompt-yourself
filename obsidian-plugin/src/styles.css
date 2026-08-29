@@ -790,3 +790,74 @@
   color: var(--text-accent);
   background: var(--background-modifier-hover);
 }
+
+/* ── File sharing connector box (settings) ──────────────────────────────── */
+
+.file-sharing-box {
+  margin-top: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--background-secondary);
+}
+
+.file-sharing-box-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.95em;
+  margin-bottom: 10px;
+  color: var(--text-normal);
+}
+
+.file-sharing-box-header button {
+  padding: 3px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  background: var(--background-primary);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.file-sharing-box-header button:hover {
+  border-color: var(--interactive-accent);
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+
+.file-sharing-box-body {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.file-sharing-box-content {
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 0;
+  color: var(--text-normal);
+}
+
+.file-sharing-box-message {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 0.9em;
+}
+
+.file-sharing-box-warning {
+  color: var(--text-warning);
+  font-size: 0.9em;
+}
+
+.file-sharing-box-error {
+  color: var(--text-error);
+  font-size: 0.9em;
+}
