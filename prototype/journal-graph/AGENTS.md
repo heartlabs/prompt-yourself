@@ -1,16 +1,8 @@
 # AGENTS.md
 
-Instructions for an AI agent working in this repository. Read this before touching anything.
+Project rules for an AI agent working in this repository.
 
-## Workflow — one phase at a time
-
-1. **Alignment** — ask clarifying questions until the requirement is unambiguous.
-2. **Spec** — update `SPEC.md`. Only explicit instructions, concise, no implementation details.
-3. **Plan** — update `PLAN.md` with the technical steps for the current iteration.
-4. **Implementation** — build exactly what the plan says.
-5. **Evaluation** — hand it to the human, collect feedback, go back to 1.
-
-Stop at every boundary between phases and wait for an explicit go. Approval of one phase is not approval of the next.
+The **process** — which phase you are in, what you may touch, how you leave it — is owned by the workflow plugin in `workflow/` (spec: `workflow/README.md`). Its state prompt is injected every turn and is the authority; this file holds only what the plugin does not know about the project.
 
 ## Do not run ahead
 
@@ -35,4 +27,4 @@ Stop at every boundary between phases and wait for an explicit go. Approval of o
 
 - Keep reports short: what changed, how it was verified, what is still uncertain.
 - State explicitly what was *not* run or *not* verified.
-- State explicitly all assumptions you took (if any)
+- State explicitly all assumptions you took (if any).

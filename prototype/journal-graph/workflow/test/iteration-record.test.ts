@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+
+import type { State } from "../src/machine.ts";
+import {
+	clearIterationRecord,
+	consumeClosed,
+	markClosed,
+	readIterationRecord,
+	readRecordFile,
+	recordConflict,
+	recordPathFor,
+	recordsDir,
+	takeIterationRecord,
+} from "../src/iteration-record.ts";
+
+let dir: string;
+let file: string;
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "wf-record-"));
+	// <agent-dir>/sessions/<slug>, like pi lays it out.
+	const sessionDir = join(dir, "agent", "sessions", "--repo--");
+	file = recordPathFor(sessionDir);
+});
+
+afterEach(() => {
+	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("paths", () => {
+	test("records live beside sessions, keyed by session-directory slug", () => {
+		assert.equal(recordsDir(join(dir, "agent", "sessions", "--repo--")), join(dir, "agent", "workflow"));
+		assert.equal(file, join(dir, "agent", "workflow", "--repo--.json"));
+	});
+});
+
+describe("taking the iteration record", () => {
+	test("first session takes it, second is blocked and told who owns it", () => {
+		const first = takeIterationRecord(file, "A", "/sessions/a.jsonl", "S2", 1);
+		assert.equal(first.ok, true);
+
+		const second = takeIterationRecord(file, "B", "/sessions/b.jsonl", "S2", 1);
+		assert.equal(second.ok, false);
+		if (!second.ok) {
+			assert.equal(second.holder.sessionId, "A");
+			assert.equal(second.holder.state, "S2");
+		}
+	});
+
+	test("re-taking your own record refreshes it", () => {
+		takeIterationRecord(file, "A", "/a.jsonl", "S2", 1);
+		const again = takeIterationRecord(file, "A", "/a.jsonl", "S3", 1);
+		assert.equal(again.ok, true);
+		assert.equal(readIterationRecord(file)?.state, "S3");
+	});
+
+	test("clearing only works for the owner", () => {
+		takeIterationRecord(file, "A", "/a.jsonl", "S3", 1);
+		clearIterationRecord(file, "B");
+		assert.equal(readIterationRecord(file)?.sessionId, "A");
+		clearIterationRecord(file, "A");
+		assert.equal(readIterationRecord(file), null);
+	});
+
+	test("closing backstage clears the record and leaves a tombstone", () => {
+		takeIterationRecord(file, "A", "/a.jsonl", "S6", 4);
+		markClosed(file, "A");
+		assert.equal(readIterationRecord(file), null);
+		assert.equal(consumeClosed(file, "A"), true);
+		assert.equal(consumeClosed(file, "A"), false, "tombstone is consumed once");
+	});
+
+	test("state lands on disk and survives a re-read", () => {
+		takeIterationRecord(file, "A", "/a.jsonl", "S4", 2);
+		const raw = JSON.parse(readFileSync(file, "utf8")) as { iteration: { state: string } };
+		assert.equal(raw.iteration.state, "S4");
+	});
+
+	test("a corrupt file does not block anyone", () => {
+		const path = join(dir, "agent", "workflow", "--repo--.json");
+		mkdirSync(join(dir, "agent", "workflow"), { recursive: true });
+		writeFileSync(path, "{not json", "utf8");
+		assert.deepEqual(readRecordFile(path).iteration, null);
+		assert.equal(takeIterationRecord(path, "A", "/a.jsonl", "S2", 1).ok, true);
+	});
+
+	test("a record that names no iteration is not a record", () => {
+		mkdirSync(join(dir, "agent", "workflow"), { recursive: true });
+		writeFileSync(
+			file,
+			JSON.stringify({
+				version: 3,
+				iteration: { sessionId: "A", sessionPath: "/a.jsonl", state: "S3", iterationId: null },
+				lastIterationId: 4,
+				closed: {},
+			}),
+			"utf8",
+		);
+		assert.equal(readIterationRecord(file), null, "the record exists only while an iteration is open");
+		assert.equal(readRecordFile(file).lastIterationId, 4, "the id counter survives");
+	});
+});
+
+describe("repair detection", () => {
+	test("missing record is not a conflict", () => {
+		assert.equal(recordConflict(null, "A", "S3"), false);
+	});
+
+	const record = (state: string) => ({
+		sessionId: "A",
+		sessionPath: "/a",
+		state: state as State,
+		iterationId: 1,
+		startedAt: "",
+		updatedAt: "",
+	});
+
+	test("another session owning conflicts only where the state proves an iteration", () => {
+		const holder = { ...record("S3"), sessionId: "B", sessionPath: "/b" };
+		for (const state of ["S2", "S3"] as const) {
+			assert.equal(recordConflict(holder, "A", state), true, state);
+		}
+		// Everywhere else a session with no record may be a quick pass, so a record that
+		// is not ours is none of our business.
+		for (const state of ["IDLE", "S1", "S4", "S5", "S6", "S7", "S8"] as const) {
+			assert.equal(recordConflict(holder, "A", state), false, state);
+		}
+	});
+
+	test("a record may name S1–S6 and S8, nothing else", () => {
+		for (const state of ["S1", "S2", "S3", "S4", "S5", "S6", "S8"]) {
+			assert.equal(recordConflict(record(state), "A", "S3"), false, state);
+		}
+		for (const state of ["S7", "IDLE"] as const) {
+			assert.equal(recordConflict(record(state), "A", state), true, state);
+		}
+	});
+});

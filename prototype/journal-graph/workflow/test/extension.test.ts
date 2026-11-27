@@ -1,0 +1,1504 @@
+/**
+ * End-to-end tests of the plugin against a fake ExtensionAPI.
+ * These run the real handlers, the real iteration record file and the real transitions.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { recordPathFor, markClosed, readIterationRecord, tracePathFor, takeIterationRecord } from "../src/iteration-record.ts";
+import workflowExtension from "../src/extension.ts";
+import { ADVANCE_TOOL, GATED_SHELL_TOOL, STATE_TOOL, statePrompt } from "../src/machine.ts";
+
+const STATUS = "workflow";
+
+/** The definitions pi registers, whether or not they are active. */
+const REGISTERED_TOOLS = [
+	"read",
+	"bash",
+	"powershell",
+	"edit",
+	"write",
+	"grep",
+	"find",
+	"ls",
+	"codemode",
+	"tool_search",
+];
+
+interface Note {
+	message: string;
+	type?: string;
+}
+
+interface SessionState {
+	entries: unknown[];
+	notes: Note[];
+	statuses: Record<string, string | undefined>;
+	aborts: number;
+	switches: string[];
+	editorFactory?: ((tui: any, theme: any, keybindings: any) => {
+		renderBottomBorder(width: number, hidden: number): string;
+	}) | undefined;
+	idle: boolean;
+	idleWaits: number;
+}
+
+function newSessionState(): SessionState {
+	return {
+		entries: [],
+		notes: [],
+		statuses: {},
+		aborts: 0,
+		switches: [],
+		idle: true,
+		idleWaits: 0,
+	};
+}
+
+interface ExecOutcome {
+	stdout: string;
+	stderr: string;
+	code: number;
+	killed: boolean;
+	truncated: boolean;
+}
+
+function harness(root: string) {
+	const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
+	const tools = new Map<string, any>();
+	const handlers = new Map<string, ((event: any, ctx: any) => unknown)[]>();
+	let active = ["read", "edit", "write", "bash", "grep", "find", "ls"];
+	const messages: { content: string; options?: { triggerTurn?: boolean; deliverAs?: string } }[] = [];
+	const execCalls: { command: string; args: string[]; cwd?: string }[] = [];
+	let execOutcome: ExecOutcome = { stdout: "", stderr: "", code: 0, killed: false, truncated: false };
+
+	const pi = {
+		on(event: string, handler: (event: any, ctx: any) => unknown) {
+			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+		},
+		registerCommand(name: string, options: any) {
+			commands.set(name, options);
+		},
+		registerTool(tool: any) {
+			tools.set(tool.name, tool);
+		},
+		appendEntry(customType: string, data?: unknown) {
+			current?.entries.push({ type: "custom", customType, data });
+		},
+		getActiveTools: () => [...active],
+		setActiveTools(names: string[]) {
+			active = [...names];
+		},
+		// pi registers every built-in definition, active or not (`createAllToolDefinitions`),
+		// while only `read`, `bash`, `edit`, `write` are active by default. Reporting them all
+		// here is what makes a plugin that wrongly activates them visible to the tests.
+		getAllTools: () => REGISTERED_TOOLS.map((name) => ({ name })),
+		getCommands: () => [],
+		sendMessage(message: { content: string }, options?: { triggerTurn?: boolean; deliverAs?: string }) {
+			messages.push({ content: message.content, options });
+		},
+		sendUserMessage() {
+			throw new Error("the workflow must not fake a human message");
+		},
+		async exec(command: string, args: string[], options?: { cwd?: string }) {
+			execCalls.push({ command, args, cwd: options?.cwd });
+			return execOutcome;
+		},
+	} as unknown as ExtensionAPI;
+
+	// `current` is the session whose ctx handlers are running.
+	let current: SessionState | null = null;
+	workflowExtension(pi);
+
+	function ctxFor(opts: {
+		sessionId: string;
+		sessionDir: string;
+		sessionFile: string;
+		state: SessionState;
+		selectAnswers?: (string | undefined)[];
+		confirmAnswer?: boolean;
+		mode?: "tui" | "rpc" | "json" | "print";
+	}): any {
+		const selectQueue = [...(opts.selectAnswers ?? [])];
+		return {
+			ui: {
+				notify(message: string, type?: string) {
+					opts.state.notes.push({ message, type });
+				},
+				setStatus(key: string, text: string | undefined) {
+					opts.state.statuses[key] = text;
+				},
+				async select() {
+					return selectQueue.shift();
+				},
+				async confirm() {
+					return opts.confirmAnswer ?? true;
+				},
+				async input() {
+					return undefined;
+				},
+				editor: async () => undefined,
+				custom: async () => undefined,
+				setEditorComponent(factory: unknown) {
+					opts.state.editorFactory = factory as SessionState["editorFactory"];
+				},
+				getEditorComponent() {
+					return opts.state.editorFactory;
+				},
+				theme: { fg: (text: string) => text, style: (text: string) => text, colors: {} },
+			},
+			mode: opts.mode ?? "tui",
+			hasUI: (opts.mode ?? "tui") === "tui" || opts.mode === "rpc",
+			cwd: root,
+			isIdle: () => opts.state.idle,
+			abort() {
+				opts.state.aborts += 1;
+			},
+			async waitForIdle() {
+				opts.state.idleWaits += 1;
+				opts.state.idle = true;
+			},
+			hasPendingMessages: () => false,
+			sessionManager: {
+				getSessionId: () => opts.sessionId,
+				getSessionDir: () => opts.sessionDir,
+				getSessionFile: () => opts.sessionFile,
+				getEntries: () => opts.state.entries,
+			},
+			async switchSession(path: string) {
+				opts.state.switches.push(path);
+				return { cancelled: false };
+			},
+		};
+	}
+
+	async function fire(event: string, payload: any, ctx: any): Promise<any> {
+		let result: unknown;
+		for (const handler of handlers.get(event) ?? []) result = await handler(payload, ctx);
+		return result;
+	}
+
+	return {
+		commands,
+		tools,
+		get active() {
+			return active;
+		},
+		set active(names: string[]) {
+			active = names;
+		},
+		get messages() {
+			return messages;
+		},
+		get execCalls() {
+			return execCalls;
+		},
+		setExecResult(outcome: Partial<ExecOutcome>) {
+			execOutcome = { ...execOutcome, ...outcome };
+		},
+		async sessionStart(ctx: any, reason: "startup" | "reload" | "new" | "resume" | "fork" = "startup") {
+			const state = (ctx as any).__state as SessionState;
+			current = state;
+			await fire("session_start", { type: "session_start", reason, cwd: root }, ctx);
+		},
+		async command(args: string, ctx: any) {
+			current = (ctx as any).__state as SessionState;
+			const command = commands.get("proceed");
+			assert.ok(command, "/proceed is registered");
+			await command.handler(args, ctx);
+		},
+		async workflow(args: string, ctx: any) {
+			current = (ctx as any).__state as SessionState;
+			const command = commands.get("workflow");
+			assert.ok(command, "/workflow is registered");
+			await command.handler(args, ctx);
+		},
+		async input(text: string, ctx: any, source: "interactive" | "rpc" | "extension" = "interactive") {
+			current = (ctx as any).__state as SessionState;
+			return fire(
+				"input",
+				{ type: "input", text, source, streamingBehavior: undefined },
+				ctx,
+			);
+		},
+		async toolCall(toolName: string, input: Record<string, unknown>, ctx: any) {
+			return fire("tool_call", { type: "tool_call", toolName, input, toolCallId: "call-1" }, ctx);
+		},
+		async advance(ctx: any, params: { state?: string } = {}) {
+			const tool = tools.get(ADVANCE_TOOL);
+			assert.ok(tool, "workflow_advance is registered");
+			return tool.execute("adv-1", params, undefined, undefined, ctx);
+		},
+		async context(messages: any[], ctx: any) {
+			current = (ctx as any).__state as SessionState;
+			return fire("context_with_system", { type: "context_with_system", messages }, ctx);
+		},
+		async workflowState(ctx: any) {
+			const tool = tools.get(STATE_TOOL);
+			assert.ok(tool, "workflow_state is registered");
+			return tool.execute("st-1", {}, undefined, undefined, ctx);
+		},
+		async runGated(command: string, ctx: any) {
+			const tool = tools.get(GATED_SHELL_TOOL);
+			assert.ok(tool, "bash_approved is registered");
+			return tool.execute(
+				"sh-1",
+				{ command, purpose: "inspect", why_safe: "read-only" },
+				undefined,
+				undefined,
+				ctx,
+			);
+		},
+		ctxFor: (opts: Parameters<typeof ctxFor>[0]) => {
+			const ctx = ctxFor(opts);
+			(ctx as any).__state = opts.state;
+			return ctx;
+		},
+	};
+}
+
+let root: string;
+
+function setup(sessionId = "session-a", stateName?: string) {
+	const agentDir = join(root, ".pi-agent");
+	const sessionDir = join(agentDir, "sessions", "--repo--");
+	const h = harness(root);
+	const state = newSessionState();
+	const ctx = h.ctxFor({
+		sessionId,
+		sessionDir,
+		sessionFile: join(sessionDir, `${sessionId}.jsonl`),
+		state,
+	});
+	return { h, ctx, state, sessionDir, recordPath: recordPathFor(sessionDir), sessionId };
+}
+
+async function resume(h: ReturnType<typeof harness>, opts: {
+	sessionId: string;
+	sessionDir: string;
+	state: SessionState;
+	previous: Record<string, string>;
+}) {
+	const ctx = h.ctxFor({
+		sessionId: opts.sessionId,
+		sessionDir: opts.sessionDir,
+		sessionFile: join(opts.sessionDir, `${opts.sessionId}.jsonl`),
+		state: opts.state,
+	});
+	for (const [state] of Object.entries(opts.previous)) {
+		opts.state.entries.push({ type: "custom", customType: "workflow-state", data: { state } });
+	}
+	await h.sessionStart(ctx, "resume");
+	return ctx;
+}
+
+function lastStateOf(state: SessionState): string | undefined {
+	const entries = state.entries.filter(
+		(e) => (e as { customType?: string }).customType === "workflow-state",
+	) as { data?: { state?: string } }[];
+	return entries.at(-1)?.data?.state;
+}
+
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+/** Render the badge exactly as pi would: through the editor factory we installed. */
+/** State part of the drawn badge, ignoring the disambiguating word ("S3 (PLAN)" → "S3"). */
+function stateOf(state: SessionState): string | undefined {
+	const text = badge(state);
+	if (text === undefined) return undefined;
+	return text.split(" ")[0] ?? text;
+}
+
+function badge(state: SessionState): string | undefined {
+	if (!state.editorFactory) return undefined;
+	const tui = { requestRender() {}, } as any;
+	const editorTheme = { borderColor: (text: string) => text } as any;
+	const keybindings = {} as any;
+	const editor = state.editorFactory(tui, editorTheme, keybindings);
+	const line = editor.renderBottomBorder(60, 0).replace(ANSI, "");
+	const text = line.trim();
+	if (text.replace(/─/g, "").trim() === "") return undefined;
+	return text.replace(/─+/g, "").trim();
+}
+
+const TEMPLATE_BODY = "Skeleton.\n\n## Steps\n\n## Verification\n";
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "wf-ext-"));
+	// The plugin writes PLAN.md from this template when an iteration starts.
+	mkdirSync(join(root, "workflow", "templates"), { recursive: true });
+	writeFileSync(join(root, "workflow", "templates", "PLAN.md"), TEMPLATE_BODY, "utf8");
+});
+
+afterEach(() => {
+	delete process.env.PI_WORKFLOW;
+	rmSync(root, { recursive: true, force: true });
+});
+
+/** Collect what the plugin writes straight to stderr (its headless notice). */
+async function captureStderr<T>(run: () => Promise<T>): Promise<{ result: T; output: string }> {
+	const chunks: string[] = [];
+	const original = process.stderr.write.bind(process.stderr);
+	(process.stderr as { write: unknown }).write = (chunk: unknown) => {
+		chunks.push(String(chunk));
+		return true;
+	};
+	try {
+		return { result: await run(), output: chunks.join("") };
+	} finally {
+		(process.stderr as { write: unknown }).write = original;
+	}
+}
+
+describe("session start", () => {
+	test("a fresh session is IDLE with the full tool set minus our tools", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		assert.equal(stateOf(state), "IDLE");
+		assert.ok(!h.active.includes("bash"), "IDLE has no direct shell");
+		assert.ok(h.active.includes(GATED_SHELL_TOOL), "IDLE uses the gated shell");
+		assert.ok(h.active.includes(STATE_TOOL), "IDLE can ask for the state");
+		assert.ok(!h.active.includes("edit"), "IDLE may not edit");
+	});
+});
+
+describe("headless modes", () => {
+	function printSession() {
+		const parts = setup("session-a");
+		const ctx = parts.h.ctxFor({
+			sessionId: "session-a",
+			sessionDir: parts.sessionDir,
+			sessionFile: join(parts.sessionDir, "session-a.jsonl"),
+			state: parts.state,
+			mode: "print",
+		});
+		return { ...parts, ctx };
+	}
+
+	test("print mode does nothing unless asked, and says so once", async () => {
+		const { h, ctx, state, recordPath } = printSession();
+		const before = [...h.active];
+		const { output } = await captureStderr(async () => {
+			await h.sessionStart(ctx);
+			await h.sessionStart(ctx, "reload");
+		});
+
+		assert.deepEqual(h.active, before, "tool set is left exactly as configured");
+		assert.ok(!h.active.includes(GATED_SHELL_TOOL), "no gated shell");
+		assert.ok(!h.active.includes(STATE_TOOL), "no state tool");
+		assert.equal(state.editorFactory, undefined, "no badge editor");
+		assert.equal(existsSync(recordPath), false, "no iteration record file is created");
+		assert.equal(
+			output,
+			"[workflow] inactive in headless mode (print); set PI_WORKFLOW=1 to enable it.\n",
+			"exactly one line, however many starts fire",
+		);
+	});
+
+	test("PI_WORKFLOW=1 turns it on for that invocation", async () => {
+		process.env.PI_WORKFLOW = "1";
+		const { h, ctx, recordPath } = printSession();
+		const { output } = await captureStderr(async () => {
+			await h.sessionStart(ctx);
+			await h.command("", ctx); // S1
+			await h.command("", ctx); // S2, takes the iteration record
+		});
+
+		assert.equal(output, "", "nothing to warn about");
+		assert.ok(h.active.includes(GATED_SHELL_TOOL), "governed as usual");
+		assert.ok(h.active.includes(STATE_TOOL));
+		assert.equal(readIterationRecord(recordPath)?.sessionId, "session-a");
+	});
+
+	test("rpc has dialogs, so it is not headless", async () => {
+		const parts = setup("session-a");
+		const ctx = parts.h.ctxFor({
+			sessionId: "session-a",
+			sessionDir: parts.sessionDir,
+			sessionFile: join(parts.sessionDir, "session-a.jsonl"),
+			state: parts.state,
+			mode: "rpc",
+		});
+		const { output } = await captureStderr(() => parts.h.sessionStart(ctx));
+
+		assert.equal(output, "");
+		assert.ok(parts.h.active.includes(GATED_SHELL_TOOL));
+	});
+});
+
+describe("walking the workflow", () => {
+	test("IDLE → S1 → S2 and the iteration record is taken", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+
+		await h.command("", ctx);
+		assert.equal(stateOf(state), "S1");
+		assert.ok(!h.active.includes("edit"), "S1 may not edit");
+		assert.ok(!h.active.includes("bash"), "S1 has no direct shell");
+		assert.ok(h.active.includes(GATED_SHELL_TOOL), "S1 has the gated shell");
+
+		await h.command("", ctx);
+		assert.equal(stateOf(state), "S2");
+		assert.equal(takeIterationRecord(recordPath, "someone-else", "/x", "S2", 1).ok, false, "iteration record is held");
+		assert.ok(h.active.includes("edit"), "S2 may write the spec");
+	});
+
+	test("S2 → S3 → S4 → S6 with agent-owned advance", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2
+		await h.command("", ctx); // S3
+		assert.equal(stateOf(state), "S3");
+		assert.ok(h.active.includes(ADVANCE_TOOL), "S3 may advance");
+		await h.command("", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /no forward step/);
+
+		await h.advance(ctx);
+		assert.equal(stateOf(state), "S4");
+		assert.ok(h.active.includes("bash"), "S4 has free shell");
+		assert.ok(!h.active.includes(GATED_SHELL_TOOL), "S4 does not need the gated tool");
+
+		await h.advance(ctx);
+		assert.equal(stateOf(state), "S6");
+		assert.ok(!h.active.includes(ADVANCE_TOOL), "S6 is human-only");
+	});
+
+	test("/proceed n from S3 releases the iteration record and aborts the turn", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S3
+		state.idle = false;
+
+		await h.command("n", ctx);
+		assert.equal(stateOf(state), "S1");
+		assert.equal(state.aborts, 1);
+		assert.equal(takeIterationRecord(recordPath, "other", "/x", "S2", 1).ok, true, "iteration record was released");
+	});
+
+	test("S3 → S1 on the agent's own decision keeps the iteration open", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S3
+
+		const result = await h.advance(ctx, { state: "S1" });
+		assert.equal(stateOf(state), "S1");
+		assert.equal(result.isError, undefined);
+		assert.match(result.content[0].text, /iteration stays open/);
+		assert.equal(
+			takeIterationRecord(recordPath, "other", "/x", "S2", 1).ok,
+			false,
+			"S1 is a pause, not the end of the iteration",
+		);
+		assert.equal(readIterationRecord(recordPath)?.state, "S1", "the iteration record records where the session is");
+		assert.ok(!h.active.includes("edit"), "S1 may not edit");
+	});
+
+	test("S4 → S3 keeps the iteration record and only the plan is editable again", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.advance(ctx); // S4
+
+		const result = await h.advance(ctx, { state: "S3" });
+		assert.equal(stateOf(state), "S3");
+		assert.match(result.content[0].text, /Moved back from S4 to S3/);
+		assert.equal(
+			takeIterationRecord(recordPath, "other", "/x", "S2", 1).ok,
+			false,
+			"moving inside S2–S6 keeps the iteration record",
+		);
+		assert.ok(!h.active.includes("bash"), "S3 has no free shell");
+
+		// The agent can take the same edge again in the other direction.
+		await h.advance(ctx, { state: "S4" });
+		assert.equal(stateOf(state), "S4");
+	});
+
+	test("a target that is not an edge is refused and changes nothing", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S3
+
+		const result = await h.advance(ctx, { state: "S6" });
+		assert.equal(result.isError, true);
+		assert.match(result.content[0].text, /cannot move S3 to "S6"/);
+		assert.equal(stateOf(state), "S3");
+	});
+
+	test("S6 → S5 → S4 keeps the iteration open", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.advance(ctx);
+		await h.advance(ctx); // S6
+
+		await h.command("q", ctx); // S5
+		assert.equal(stateOf(state), "S5");
+		assert.equal(
+			takeIterationRecord(recordPath, "other", "/x", "S4", 1).ok,
+			false,
+			"S5 reached from S6 is still inside S2–S6 and keeps the iteration record",
+		);
+
+		await h.command("", ctx); // S4
+		assert.equal(stateOf(state), "S4");
+	});
+
+	test("a quick pass from IDLE takes no iteration record, so it can run beside an iteration", async () => {
+		const iteration = setup("session-a");
+		await iteration.h.sessionStart(iteration.ctx);
+		await iteration.h.command("", iteration.ctx); // S1
+		await iteration.h.command("", iteration.ctx); // S2, iteration 1
+		assert.equal(readIterationRecord(iteration.recordPath)?.iterationId, 1);
+
+		const quick = setup("session-b");
+		await quick.h.sessionStart(quick.ctx);
+		await quick.h.command("q", quick.ctx); // B → S5 via G0: nothing is taken
+		assert.equal(stateOf(quick.state), "S5");
+		assert.equal(readIterationRecord(quick.recordPath)?.sessionId, "session-a", "the iteration keeps its iteration record");
+
+		await quick.h.command("", quick.ctx); // S4, still without an iteration record
+		assert.equal(stateOf(quick.state), "S4");
+		const refused = await quick.h.advance(quick.ctx, { state: "S3" });
+		assert.equal(refused.isError, true, "without an iteration there is no way back to planning");
+		assert.match(refused.content[0].text, /holds no iteration/);
+
+		await quick.h.advance(quick.ctx); // S6
+		assert.equal(stateOf(quick.state), "S6");
+
+		// A third session is still blocked in S1 by the iteration.
+		const blocked = setup("session-c");
+		await blocked.h.sessionStart(blocked.ctx);
+		await blocked.h.command("", blocked.ctx); // S1
+		await blocked.h.command("", blocked.ctx); // cannot start an iteration
+		assert.equal(badge(blocked.state), "S1 (ALIGN)");
+		assert.match(blocked.state.notes.at(-1)?.message ?? "", /Blocked: session/);
+
+		// Abandoning the quick pass releases nothing: it never held anything.
+		await quick.h.command("n", quick.ctx);
+		assert.equal(stateOf(quick.state), "S1");
+		assert.equal(readIterationRecord(quick.recordPath)?.sessionId, "session-a");
+	});
+
+	test("a human gate starts a turn, an agent gate does not", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+
+		await h.command("", ctx); // IDLE → S1: the agent is not waiting for work
+		assert.equal(h.messages.length, 0);
+
+		await h.command("", ctx); // S1 → S2
+		assert.equal(h.messages.length, 1);
+		assert.match(h.messages[0]?.content ?? "", /S2 \(SPEC\)/);
+		assert.equal(h.messages[0]?.options?.triggerTurn, true);
+
+		await h.command("", ctx); // S2 → S3
+		assert.equal(h.messages.length, 2);
+		assert.match(h.messages[1]?.content ?? "", /S3 \(PLAN\)/);
+
+		await h.advance(ctx); // S3 → S4, inside the running turn
+		await h.advance(ctx); // S4 → S6
+		assert.equal(h.messages.length, 2, "agent-owned moves do not notify");
+	});
+
+	test("S5 → S4 hands the agreed change over", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("q", ctx); // IDLE → S5
+		assert.equal(h.messages.length, 0, "S5 is a conversation");
+		await h.command("", ctx); // S5 → S4
+		assert.equal(h.messages.length, 1);
+		assert.match(h.messages[0]?.content ?? "", /S4 \(IMPLEMENT\)/);
+	});
+
+	test("S7 opens the selector and honours its answer", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		for (const _ of [0, 1, 2]) await h.command("", ctx); // S3
+		await h.advance(ctx);
+		await h.advance(ctx); // S6
+
+		const selectorCtx = h.ctxFor({
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			sessionFile: "f",
+			state,
+			selectAnswers: ["Improve the workflow"],
+		});
+		(state.entries as unknown[]).push({ type: "custom", customType: "workflow-state", data: { state: "S6" } });
+		await h.command("", selectorCtx); // S6 → S7 → selector → S8
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.equal(stateOf(state), "S8");
+	});
+});
+
+describe("chat", () => {
+	test("a message in IDLE starts the next round and reaches the agent", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		const result = await h.input("let's do X", ctx);
+		assert.equal(stateOf(state), "S1");
+		assert.equal(result, undefined, "message passes through");
+	});
+
+	test("a message in S2 takes the work back and keeps the iteration open", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S2
+		await h.input("why did you word it like that?", ctx);
+		assert.equal(stateOf(state), "S1");
+		assert.equal(takeIterationRecord(recordPath, "other", "/x", "S2", 1).ok, false, "the iteration is paused, not over");
+		assert.equal(readIterationRecord(recordPath)?.state, "S1");
+	});
+
+	test("S7 swallows typed text", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await resume(h, {
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			state,
+			previous: { S7: "S7" },
+		});
+		const result = await h.input("hello", ctx);
+		assert.equal(result?.action, "handled");
+	});
+});
+
+describe("permissions", () => {
+	test("edit is scoped per state", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		assert.equal((await h.toolCall("edit", { path: "specs/x.md" }, ctx))?.block, true, "S1: nothing");
+
+		await h.command("", ctx); // S2
+		assert.equal(await h.toolCall("edit", { path: "specs/x.md" }, ctx), undefined, "S2: any spec ok");
+		assert.equal(await h.toolCall("write", { path: "specs/new.md" }, ctx), undefined, "S2: may create");
+		assert.equal((await h.toolCall("edit", { path: "specs/deep/y.md" }, ctx))?.block, true, "S2: top level only");
+		assert.equal((await h.toolCall("edit", { path: "specs/notes.txt" }, ctx))?.block, true, "S2: .md only");
+		assert.equal((await h.toolCall("edit", { path: "src/a.ts" }, ctx))?.block, true, "S2: nothing else");
+		assert.equal((await h.toolCall("write", { path: "PLAN.md" }, ctx))?.block, true, "S2: not the plan");
+
+		await h.command("", ctx); // S3
+		assert.equal(await h.toolCall("edit", { path: "PLAN.md" }, ctx), undefined, "S3: plan ok");
+		assert.equal((await h.toolCall("edit", { path: "specs/x.md" }, ctx))?.block, true, "S3: not the spec");
+
+		await h.advance(ctx); // S4
+		assert.equal(await h.toolCall("edit", { path: "src/a.ts" }, ctx), undefined, "S4: anything");
+		void state;
+	});
+
+	test("bash is blocked outside S4/S8 and allowed inside", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		assert.equal((await h.toolCall("bash", { command: "ls" }, ctx))?.block, true);
+		assert.match((await h.toolCall("bash", { command: "ls" }, ctx))?.reason ?? "", /bash_approved/);
+	});
+
+	test("S8 is limited to the workflow directory", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await resume(h, {
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			state,
+			previous: { S8: "S8" },
+		});
+		assert.equal(await h.toolCall("edit", { path: "workflow/src/x.ts" }, ctx), undefined);
+		assert.equal((await h.toolCall("edit", { path: "src/x.ts" }, ctx))?.block, true);
+	});
+});
+
+describe("the tool set is not polluted", () => {
+	test("registered tools that pi leaves inactive stay inactive", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		for (const tool of ["powershell", "codemode", "tool_search"]) {
+			assert.ok(!h.active.includes(tool), `${tool} is registered but not active`);
+		}
+
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2
+		assert.ok(!h.active.includes("codemode"), "a transition does not switch it on");
+		assert.ok(h.active.includes("edit"), "the user's own tools are kept");
+		assert.ok(!h.active.includes("powershell"));
+	});
+
+	test("powershell is never active and a call to it is refused, even where the shell is free", async () => {
+		const { h, ctx } = setup();
+		h.active = [...h.active, "powershell"]; // as if the human's config listed it
+		await h.sessionStart(ctx);
+		assert.ok(!h.active.includes("powershell"), "removed at session start");
+
+		await h.workflow("improve", ctx); // S8: the shell is free
+		assert.ok(h.active.includes("bash"), "bash is free here");
+		assert.ok(!h.active.includes("powershell"), "powershell is not");
+
+		const result = await h.toolCall("powershell", { command: "ls" }, ctx);
+		assert.equal(result?.block, true);
+		assert.match(result?.reason ?? "", /never enabled/);
+	});
+});
+
+describe("gated shell", () => {
+	test("denial returns a normal tool result and runs nothing", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+
+		const denyCtx = h.ctxFor({
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			sessionFile: "f",
+			state,
+			confirmAnswer: false,
+		});
+		const result = await h.runGated("ls", denyCtx);
+		assert.match(result.content[0].text, /Denied/);
+		assert.notEqual(result.isError, true, "denial is not an error");
+	});
+
+	test("approval runs the command in the local shell and returns its output", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		h.setExecResult({ stdout: "file1\nfile2" });
+		const result = await h.runGated("ls", ctx);
+		assert.equal(result.content[0].text, "file1\nfile2");
+		assert.equal(h.execCalls.length, 1, "runs without going through the bash tool");
+		assert.equal(h.execCalls[0]?.command, "bash");
+		assert.deepEqual(h.execCalls[0]?.args, ["-c", "ls"]);
+		assert.ok(h.execCalls[0]?.cwd, "runs in the project directory");
+	});
+
+	test("a failing command is an error result, not a crash", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		h.setExecResult({ stderr: "boom", code: 2 });
+		const result = await h.runGated("false", ctx);
+		assert.equal(result.isError, true);
+		assert.match(result.content[0].text, /boom/);
+	});
+
+	test("gated shell is refused where bash is already free", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await resume(h, {
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			state,
+			previous: { S4: "S4" },
+		});
+		const result = await h.runGated("ls", ctx);
+		assert.equal(result.isError, true);
+		assert.match(result.content[0].text, /use bash directly/);
+	});
+});
+
+describe("blocking and repair", () => {
+	test("a second session is stopped in S1 and told who holds it", async () => {
+		const first = setup("session-a");
+		await first.h.sessionStart(first.ctx);
+		await first.h.command("", first.ctx);
+		await first.h.command("", first.ctx); // A holds S2
+
+		const second = setup("session-b");
+		await second.h.sessionStart(second.ctx);
+		await second.h.command("", second.ctx); // B → S1
+		await second.h.command("", second.ctx); // blocked
+		assert.equal(badge(second.state), "S1 (ALIGN)");
+		assert.match(second.state.notes.at(-1)?.message ?? "", /Blocked: session session/);
+	});
+
+	test("holder in S6 offers the close-and-continue dialog", async () => {
+		const first = setup("session-a");
+		await first.h.sessionStart(first.ctx);
+		for (const _ of [0, 1, 2]) await first.h.command("", first.ctx); // S3
+		await first.h.advance(first.ctx);
+		await first.h.advance(first.ctx); // S6, holds the iteration record
+
+		const second = setup("session-b");
+		const selectCtx = second.h.ctxFor({
+			sessionId: "session-b",
+			sessionDir: (second.ctx as any).sessionManager.getSessionDir(),
+			sessionFile: "b.jsonl",
+			state: second.state,
+			selectAnswers: ["Close it and continue"],
+		});
+		await second.h.sessionStart(selectCtx);
+		await second.h.command("", selectCtx); // S1
+		await second.h.command("", selectCtx); // dialog → close A → S2
+
+		assert.equal(stateOf(second.state), "S2");
+
+		// A wakes up: it was closed backstage, so it lands in IDLE with a warning.
+		const resumed = await resume(first.h, {
+			sessionId: "session-a",
+			sessionDir: first.sessionDir,
+			state: first.state,
+			previous: { S6: "S6" },
+		});
+		assert.equal(stateOf(first.state), "IDLE", "closed session returns to IDLE");
+		assert.match(
+			first.state.notes.map((n) => n.message).join("\n"),
+			/closed by another session/,
+		);
+	});
+
+	test("a conflicting iteration record puts the session in S8 (REPAIR) and rejects commands", async () => {
+		const { h, ctx, state, recordPath } = setup("session-a");
+		takeIterationRecord(recordPath, "session-b", "/b.jsonl", "S3", 1);
+		await resume(h, {
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			state,
+			previous: { S3: "S3" },
+		});
+		assert.equal(badge(state), "S8 (REPAIR)");
+		assert.ok(
+			state.notes.some((note) => note.message.includes(recordPath)),
+			"the repair notice names the iteration record file",
+		);
+		assert.ok(h.active.includes("edit"), "S8 may edit (only under workflow/)");
+		assert.equal(await h.toolCall("bash", { command: "ls" }, ctx), undefined, "shell is free in repair mode");
+		assert.equal(await h.toolCall("edit", { path: "workflow/src/x.ts" }, ctx), undefined, "workflow edits allowed");
+		assert.equal((await h.toolCall("edit", { path: "src/x.ts" }, ctx))?.block, true, "edits outside workflow are refused");
+		await h.command("", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /Repair mode/);
+	});
+
+	test("a lost iteration record is re-created in S2/S3 and means a lost iteration in S4–S6", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		await a.h.command("", a.ctx); // S1
+		await a.h.command("", a.ctx); // S2, iteration 1
+		rmSync(a.recordPath);
+
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		// The counter lived in that file too, so the id restarts from the archive (empty).
+		assert.equal(readIterationRecord(a.recordPath)?.iterationId, 1, "re-created, matching the plan on disk");
+		assert.equal(badge(a.state), "S2 (SPEC)");
+
+		// While implementing, a without an iteration record session cannot be told apart from a quick pass.
+		await a.h.command("", a.ctx); // S3
+		await a.h.advance(a.ctx); // S4
+		rmSync(a.recordPath);
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		assert.equal(readIterationRecord(a.recordPath), null, "nothing is invented");
+		assert.match(a.state.notes.at(-1)?.message ?? "", /iteration record is gone/);
+
+		const refused = await a.h.advance(a.ctx, { state: "S3" });
+		assert.equal(refused.isError, true, "the iteration went with the iteration record");
+	});
+
+	test("a lost iteration record in S1 is announced once and the next iteration starts fresh", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		await a.h.command("", a.ctx); // S1
+		await a.h.command("", a.ctx); // S2, iteration 1
+		await a.h.command("", a.ctx); // S3
+		await a.h.advance(a.ctx, { state: "S1" }); // the agent pauses its own iteration
+		assert.equal(readIterationRecord(a.recordPath)?.state, "S1", "S1 can hold a iteration record");
+
+		rmSync(a.recordPath);
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		assert.equal(readIterationRecord(a.recordPath), null, "S1 does not invent one: it proves nothing");
+
+		const said = () =>
+			a.state.notes.filter((note) => /no longer inside an iteration/.test(note.message));
+		assert.equal(said().length, 1, "the loss is named");
+		assert.match(said()[0]?.message ?? "", /next \/proceed starts a new iteration/);
+
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		assert.equal(said().length, 1, "said once, not per request");
+
+		await a.h.command("", a.ctx); // S1 → S2
+		assert.equal(readIterationRecord(a.recordPath)?.state, "S2", "a new iteration, not the lost one");
+	});
+
+	test("a lost iteration record in S8 is announced once and leaving ends nothing", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		await a.h.command("", a.ctx); // S1
+		await a.h.command("", a.ctx); // S2, iteration 1
+		await a.h.workflow("improve", a.ctx); // S8, the iteration record comes along
+		assert.equal(readIterationRecord(a.recordPath)?.state, "S8");
+		// A turn has to have seen the iteration record, or there is nothing to miss (memory-only flag).
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+
+		rmSync(a.recordPath);
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		assert.equal(readIterationRecord(a.recordPath), null, "S8 does not invent one either");
+
+		const said = () =>
+			a.state.notes.filter((note) => /no longer inside an iteration/.test(note.message));
+		assert.equal(said().length, 1, "the loss is named");
+		assert.match(said()[0]?.message ?? "", /Leaving S8 for IDLE ends the iteration/);
+
+		await a.h.command("", a.ctx); // S8 → IDLE
+		assert.equal(badge(a.state), "IDLE");
+		assert.equal(readIterationRecord(a.recordPath), null);
+	});
+
+	test("a quick pass after an iteration is not mistaken for a lost iteration record", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		for (const _ of [0, 1, 2]) await a.h.command("", a.ctx); // S3, iteration 1
+		await a.h.advance(a.ctx); // S4
+		await a.h.command("n", a.ctx); // abort → S1, iteration record released
+		await a.h.workflow("improve", a.ctx); // S8
+		await a.h.command("", a.ctx); // S8 → IDLE: the iteration is over
+		await a.h.command("q", a.ctx); // IDLE → S5, a quick pass
+		await a.h.command("", a.ctx); // S4
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		assert.ok(
+			!a.state.notes.some((note) => /iteration record is gone/.test(note.message)),
+			"nothing was lost: the iteration ended",
+		);
+	});
+
+	test("closing a session that was already gone does not corrupt the iteration record", async () => {
+		const { recordPath } = setup("session-a");
+		markClosed(recordPath, "session-x");
+		assert.equal(takeIterationRecord(recordPath, "session-a", "/a", "S2", 1).ok, true);
+	});
+
+	test("a session closed mid-turn drops to IDLE before its next tool call", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		for (const _ of [0, 1, 2]) await a.h.command("", a.ctx); // S3
+		await a.h.advance(a.ctx); // S4: edit and bash are free
+		assert.ok(a.h.active.includes("edit"));
+
+		markClosed(a.recordPath, "session-a");
+		assert.equal(takeIterationRecord(a.recordPath, "session-b", "/b.jsonl", "S2", 1).ok, true);
+
+		const result = await a.h.toolCall("edit", { path: join(root, "SPEC.md") }, a.ctx);
+		assert.equal(result?.block, true, "the write is refused");
+		assert.equal(stateOf(a.state), "IDLE", "not REPAIR");
+		assert.match(a.state.notes.at(-1)?.message ?? "", /closed by another session/);
+		assert.equal(readIterationRecord(a.recordPath)?.sessionId, "session-b", "the holder keeps the iteration record");
+	});
+
+	test("a session closed between turns is corrected before it plans", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		for (const _ of [0, 1, 2]) await a.h.command("", a.ctx); // S3
+		await a.h.advance(a.ctx);
+		await a.h.advance(a.ctx); // S6, waiting for the human
+
+		markClosed(a.recordPath, "session-a");
+		assert.equal(takeIterationRecord(a.recordPath, "session-b", "/b.jsonl", "S2", 1).ok, true);
+
+		await a.h.context([{ role: "system", content: "pi's prompt" }], a.ctx);
+		assert.equal(badge(a.state), "IDLE");
+		assert.ok(
+			!a.state.notes.some((note) => /Repair mode/.test(note.message)),
+			"the iteration record check never saw a conflict",
+		);
+	});
+});
+
+describe("/workflow", () => {
+	test("improve reaches S8 from every state and leaves the iteration alone", async () => {
+		for (const setupState of ["IDLE", "S1", "S2", "S3", "S4", "S5", "S6", "S7"] as const) {
+			const { h, ctx, state, recordPath } = setup();
+			await h.sessionStart(ctx);
+			// Walk to the requested state the honest way, where possible.
+			if (setupState !== "IDLE") {
+				await resume(h, {
+					sessionId: "session-a",
+					sessionDir: (ctx as any).sessionManager.getSessionDir(),
+					state,
+					previous: { [setupState]: setupState },
+				});
+			}
+			const before = readIterationRecord(recordPath);
+			await h.workflow("improve", ctx);
+			assert.equal(stateOf(state), "S8", `from ${setupState}`);
+			const after = readIterationRecord(recordPath);
+			assert.equal(after?.iterationId ?? null, before?.iterationId ?? null, `iteration from ${setupState}`);
+			assert.equal(after?.state ?? null, before ? "S8" : null, `state recorded from ${setupState}`);
+		}
+	});
+
+	test("improve aborts a running turn, waits for it, then notifies", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		state.idle = false;
+		await h.workflow("improve", ctx);
+		assert.equal(state.aborts, 1);
+		assert.equal(stateOf(state), "S8");
+		assert.equal(state.idleWaits, 1, "the aborted turn must settle first");
+		assert.equal(h.messages.length, 1);
+		assert.match(h.messages[0]?.content ?? "", /S8 \(IMPROVING\)/);
+	});
+
+	test("improve from S8 does not repeat the notice", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.workflow("improve", ctx);
+		assert.equal(h.messages.length, 1);
+		await h.workflow("improve", ctx);
+		assert.equal(h.messages.length, 1);
+	});
+
+	test("disable restores tools, clears the label, resets to IDLE and keeps the iteration record", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S2, holds the iteration record
+
+		await h.workflow("disable", ctx);
+		assert.equal(badge(state), undefined, "badge removed on disable");
+		assert.ok(h.active.includes("bash"), "shell restored");
+		assert.ok(h.active.includes("edit"), "edit restored");
+		assert.ok(!h.active.includes(GATED_SHELL_TOOL), "gated shell removed");
+		assert.equal(
+			takeIterationRecord(recordPath, "another-session", "/x", "S2", 1).ok,
+			false,
+			"the iteration is frozen, not freed",
+		);
+		assert.equal(readIterationRecord(recordPath)?.sessionId, "session-a");
+		assert.equal(lastStateOf(state), "S2", "disabling writes no state record");
+
+		// Disabled means the workflow does not govern: no transition, no prompt section, no blocks.
+		await h.input("hello", ctx);
+		assert.equal(badge(state), undefined);
+		assert.equal(await h.toolCall("edit", { path: "anything.ts" }, ctx), undefined);
+		await h.command("", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /disabled/);
+	});
+
+	test("disable leaves the record alone, so enable returns to the same state", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("q", ctx); // S5, a quick pass with no iteration record
+		await h.workflow("disable", ctx);
+		assert.equal(lastStateOf(state), "S5", "nothing was written");
+		await h.workflow("enable", ctx);
+		assert.equal(stateOf(state), "S5", "back in the quick pass, not in IDLE");
+		assert.equal(readIterationRecord(recordPath), null, "and still without a iteration record");
+	});
+
+	test("enable returns to IDLE and governs again", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.workflow("disable", ctx);
+		await h.workflow("enable", ctx);
+		assert.equal(stateOf(state), "IDLE");
+		assert.ok(!h.active.includes("bash"), "IDLE has the gated shell again");
+		await h.command("", ctx);
+		assert.equal(stateOf(state), "S1");
+	});
+
+	test("bare /workflow reports state, iteration record and enabled flag", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S2
+		await h.workflow("", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /Workflow S2/);
+		assert.match(state.notes.at(-1)?.message ?? "", /record: session-/);
+
+		await h.workflow("disable", ctx);
+		await h.workflow("", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /disabled/);
+	});
+
+	test("unknown /workflow arguments error", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.workflow("bogus", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /Unknown \/workflow argument/);
+	});
+
+	test("improve refuses while disabled", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.workflow("disable", ctx);
+		await h.workflow("improve", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /disabled here/);
+	});
+});
+
+function sectionFor(
+	state: "S1" | "S2" | "S3",
+	extra: { blockedBy?: { state: string; sessionId: string } | null; repair?: boolean } = {},
+): string {
+	return statePrompt(state, {
+		blockedBy: (extra.blockedBy ?? null) as never,
+		repair: extra.repair ?? false,
+		specsDir: `${root}/specs/`,
+		planFile: "PLAN.md",
+		workflowDir: `${root}/workflow/`,
+		iteration: null,
+	});
+}
+
+describe("state section", () => {
+	test("an unchanged state adds nothing to the request", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		const messages = [
+			{ role: "system", content: "prompt", sections: { workflow: sectionFor("S1") }, timestamp: 0 },
+			{ role: "user", content: "hello", timestamp: 1 },
+		];
+		assert.equal(await h.context(messages, ctx), undefined);
+		void statePrompt;
+	});
+
+	test("every model request is traced next to the iteration record file", async () => {
+		const { h, ctx, sessionDir } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		const messages = [
+			{ role: "system", content: "prompt", sections: { workflow: sectionFor("S1") }, timestamp: 0 },
+			{ role: "user", content: "hello", timestamp: 1 },
+		];
+		await h.context(messages, ctx);
+		await h.command("", ctx); // S2, so the section differs from the transcript
+		await h.context(messages, ctx);
+
+		const lines = readFileSync(tracePathFor(sessionDir), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		assert.equal(lines.length, 2, "one line per request");
+		assert.deepEqual(
+			lines.map((line) => [line.state, line.patched, line.messages]),
+			[
+				["S1", false, 2],
+				["S2", true, 2],
+			],
+		);
+		assert.match(lines[0].section, /^[0-9a-f]{12}$/);
+		assert.notEqual(lines[0].section, lines[1].section, "the section text differs per state");
+		assert.ok(lines[0].tools.includes(STATE_TOOL), "the tools we asked for are recorded");
+	});
+
+	test("a state change inside the run is re-asserted once", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2
+		const messages = [
+			{ role: "system", content: "prompt", sections: { workflow: sectionFor("S1") }, timestamp: 0 },
+			{ role: "user", content: "go", timestamp: 1 },
+			{ role: "system", content: "", toolsAdded: [{ name: "edit" }], timestamp: 2 },
+		];
+		const result = await h.context(messages, ctx);
+		assert.ok(result, "the patch is added");
+		const carried = result.messages.filter((m: any) => typeof m.sections?.workflow === "string");
+		assert.equal(carried.length, 2, "the leading section plus one patch");
+		assert.match(carried.at(-1)?.sections.workflow ?? "", /Workflow state: S2/);
+		assert.equal(result.messages[0]?.sections.workflow, sectionFor("S1"), "leading message untouched");
+		assert.ok(result.messages.some((m: any) => Array.isArray(m.toolsAdded)), "tool patch kept");
+		assert.equal(await h.context(result.messages, ctx), undefined, "idempotent");
+	});
+
+	test("a stale patch is replaced, not accumulated", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2
+		await h.command("", ctx); // S3
+		const messages = [
+			{ role: "system", content: "prompt", sections: { workflow: sectionFor("S1") }, timestamp: 0 },
+			{ role: "system", content: "", sections: { workflow: sectionFor("S2") }, timestamp: 1 },
+		];
+		const result = await h.context(messages, ctx);
+		const carried = result.messages.filter((m: any) => typeof m.sections?.workflow === "string");
+		assert.equal(carried.length, 2, "one leading section, one patch");
+		assert.match(carried.at(-1)?.sections.workflow ?? "", /Workflow state: S3/);
+	});
+
+	test("leaves pi's own multi-section patches alone", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2
+		const messages = [
+			{ role: "system", content: "prompt", sections: { workflow: sectionFor("S1") }, timestamp: 0 },
+			{ role: "system", content: "", sections: { workflow: sectionFor("S1"), other: "keep me" }, timestamp: 1 },
+		];
+		const result = await h.context(messages, ctx);
+		assert.ok(result);
+		assert.ok(
+			result.messages.some((m: any) => m.sections?.other === "keep me"),
+			"a foreign section survives",
+		);
+		assert.match(
+			result.messages.at(-1)?.sections?.workflow ?? "",
+			/Workflow state: S2/,
+			"the workflow section is the current one",
+		);
+	});
+
+	test("never invents a leading message", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		assert.equal(await h.context([], ctx), undefined);
+	});
+
+	test("a disabled workflow adds nothing", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.workflow("disable", ctx);
+		assert.equal(await h.context([{ role: "system", content: "prompt" }], ctx), undefined);
+	});
+});
+
+describe("workflow_state", () => {
+	test("reports the live state, permissions and iteration record", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		const s1 = await h.workflowState(ctx);
+		assert.match(s1.content[0].text, /\[workflow\] S1 \(ALIGN\)/);
+		assert.match(s1.content[0].text, /record: free/);
+		assert.match(s1.content[0].text, /Must not:/);
+
+		await h.command("", ctx); // S2
+		const s2 = await h.workflowState(ctx);
+		assert.match(s2.content[0].text, /S2 \(SPEC\)/);
+		assert.match(s2.content[0].text, /held by this session in S2 \(iteration 1\)/);
+		assert.match(s2.content[0].text, /directly under .*specs/);
+		assert.match(s2.content[0].text, /Workflow state: S2 · iteration 1/);
+	});
+
+	test("stays active in every state, and reports being disabled", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		for (const _ of [0, 1, 2]) {
+			await h.command("", ctx);
+			assert.ok(h.active.includes(STATE_TOOL), "state tool active");
+		}
+		await h.workflow("disable", ctx);
+		assert.ok(!h.active.includes(STATE_TOOL), "state tool removed when disabled");
+		const disabled = await h.workflowState(ctx);
+		assert.match(disabled.content[0].text, /disabled in this session/);
+	});
+});
+
+describe("a running turn", () => {
+	test("refuses a state change underneath it", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		state.idle = false;
+		await h.command("", ctx); // refused
+		assert.equal(stateOf(state), "S1");
+		assert.match(state.notes.at(-1)?.message ?? "", /mid-turn/);
+	});
+
+	test("/proceed q is refused as well", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		state.idle = false;
+		await h.command("q", ctx);
+		assert.equal(stateOf(state), "IDLE");
+	});
+
+	test("/proceed n still starts over and stops the run", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("q", ctx); // S5
+		state.idle = false;
+		await h.command("n", ctx);
+		assert.equal(stateOf(state), "S1");
+		assert.equal(state.aborts, 1);
+	});
+});
+
+describe("switching", () => {
+	test("/proceed s errors when nothing is unfinished", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("s", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /nothing is unfinished/);
+	});
+
+	test("/proceed s is a warning noop for the holder", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S2, we hold it
+		await h.command("s", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /already holds the workflow/);
+		assert.equal(state.switches.length, 0);
+	});
+
+	test("/proceed s switches a blocked session to the holder", async () => {
+		const first = setup("session-a");
+		await first.h.sessionStart(first.ctx);
+		await first.h.command("", first.ctx);
+		await first.h.command("", first.ctx); // A holds S2
+
+		const second = setup("session-b");
+		await second.h.sessionStart(second.ctx);
+		await second.h.command("", second.ctx); // S1
+		await second.h.command("s", second.ctx);
+		assert.equal(second.state.switches.length, 1);
+		assert.equal(second.state.switches[0], join(second.sessionDir, "session-a.jsonl"));
+	});
+});
+
+describe("iterations", () => {
+	const planText = () => readFileSync(join(root, "PLAN.md"), "utf8");
+	const archivedAt = (id: number) => join(root, "archive", `PLAN-${id}.md`);
+	const walkToS3 = async (h: ReturnType<typeof harness>, ctx: any) => {
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2, iteration 1
+		await h.command("", ctx); // S3
+	};
+
+	test("entering S2 starts iteration 1 and writes the template", async () => {
+		const { h, ctx, recordPath } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1: no iteration yet
+		assert.equal(existsSync(join(root, "PLAN.md")), false);
+		assert.equal(readIterationRecord(recordPath), null);
+
+		await h.command("", ctx); // S2
+		assert.equal(planText(), `# Plan — iteration 1\n\n${TEMPLATE_BODY}`);
+		assert.equal(readIterationRecord(recordPath)?.iterationId, 1);
+	});
+
+	test("a rework round trip neither archives nor bumps", async () => {
+		const { h, ctx, recordPath } = setup();
+		await walkToS3(h, ctx);
+		writeFileSync(join(root, "PLAN.md"), "# Plan — iteration 1\n\nreal plan\n", "utf8");
+
+		await h.advance(ctx, { state: "S1" }); // the agent takes the work back
+		assert.equal(readIterationRecord(recordPath)?.iterationId, 1, "the iteration stays open");
+		await h.command("", ctx); // S1 → S2 again
+		assert.equal(readIterationRecord(recordPath)?.iterationId, 1, "same iteration");
+		assert.equal(planText(), "# Plan — iteration 1\n\nreal plan\n", "the plan is untouched");
+		assert.equal(existsSync(join(root, "archive")), false);
+	});
+
+	test("/proceed n marks the plan aborted and the next iteration archives it", async () => {
+		const { h, ctx, state, recordPath } = setup();
+		await walkToS3(h, ctx);
+		writeFileSync(join(root, "PLAN.md"), "# Plan — iteration 1\n\nhalf a plan\n", "utf8");
+
+		await h.command("n", ctx); // abort → S1
+		assert.equal(stateOf(state), "S1");
+		assert.match(planText(), /> aborted \d{4}-\d{2}-\d{2}/);
+		assert.equal(readIterationRecord(recordPath), null, "aborting ends the iteration");
+		assert.match(state.notes.at(-1)?.message ?? "", /note what is not implemented yet/);
+
+		await h.command("", ctx); // S1 → S2: iteration 2
+		assert.equal(readIterationRecord(recordPath)?.iterationId, 2);
+		assert.match(readFileSync(archivedAt(1), "utf8"), /> aborted/);
+		assert.match(readFileSync(archivedAt(1), "utf8"), /half a plan/);
+		assert.equal(planText(), `# Plan — iteration 2\n\n${TEMPLATE_BODY}`);
+	});
+
+	test("S7 marks the plan completed and ends the iteration", async () => {
+		const { h, ctx, recordPath } = setup();
+		await walkToS3(h, ctx);
+		writeFileSync(join(root, "PLAN.md"), "# Plan — iteration 1\n\ndone\n", "utf8");
+
+		await h.advance(ctx); // S4
+		await h.advance(ctx); // S6
+		await h.command("", ctx); // S7
+		assert.match(planText(), /> completed \d{4}-\d{2}-\d{2}/);
+		assert.equal(readIterationRecord(recordPath), null);
+	});
+
+	test("S1 refuses to abandon when it holds no iteration", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("n", ctx);
+		assert.match(state.notes.at(-1)?.message ?? "", /holds no iteration/);
+		assert.equal(stateOf(state), "S1");
+	});
+
+	test("a quick pass cannot go back to planning", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("q", ctx); // S5
+		await h.command("", ctx); // S4, quick pass
+
+		const result = await h.advance(ctx, { state: "S3" });
+		assert.equal(result.isError, true);
+		assert.match(result.content[0].text, /holds no iteration/);
+		assert.equal(stateOf(state), "S4");
+	});
+
+	test("an archive collision enters repair and overwrites nothing", async () => {
+		const { h, ctx, state } = setup();
+		await walkToS3(h, ctx);
+		writeFileSync(join(root, "PLAN.md"), "# Plan — iteration 1\n\nplan\n", "utf8");
+		await h.command("n", ctx); // S1, iteration record released
+
+		mkdirSync(join(root, "archive"), { recursive: true });
+		writeFileSync(archivedAt(1), "hand written", "utf8");
+
+		await h.command("", ctx); // S2 → collision → repair
+		assert.equal(stateOf(state), "S8", "repair mode");
+		assert.match(state.notes.at(-1)?.message ?? "", /already there/);
+		assert.equal(readFileSync(archivedAt(1), "utf8"), "hand written");
+	});
+
+	test("a holder in another session is named at startup", async () => {
+		const a = setup("session-a");
+		await a.h.sessionStart(a.ctx);
+		await a.h.command("", a.ctx);
+		await a.h.command("", a.ctx); // iteration 1, S2
+
+		const b = setup("session-b");
+		await b.h.sessionStart(b.ctx);
+		const notes = b.state.notes.map((note) => note.message).join("\n");
+		assert.match(notes, /Iteration 1 is open in session session-/);
+		assert.match(notes, /\/proceed s switches to it/);
+	});
+
+	test("enable and a reload both resume the iteration from the iteration record", async () => {
+		const { h, ctx, state, sessionDir } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S2, iteration 1
+
+		await h.workflow("disable", ctx);
+		assert.equal(stateOf(state), undefined, "disabled");
+		await h.workflow("enable", ctx);
+		assert.equal(stateOf(state), "S2", "back in the iteration");
+		assert.match(state.notes.at(-1)?.message ?? "", /iteration 1/);
+
+		// A reload that persisted IDLE still resumes from the iteration record.
+		await resume(h, {
+			sessionId: "session-a",
+			sessionDir,
+			state,
+			previous: { IDLE: "IDLE" },
+		});
+		assert.equal(stateOf(state), "S2");
+	});
+});

@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+	ADVANCE_TOOL,
+	GATED_SHELL_TOOL,
+	ITERATION_STATES,
+	QUICK_PASS_STATES,
+	advanceEdges,
+	advanceTargets,
+	canOwnIteration,
+	chatEffect,
+	handoverFor,
+	label,
+	labelColor,
+	parseCommandArg,
+	policy,
+	resolve,
+	resolveAdvance,
+	statePrompt,
+	validCommands,
+	type CommandArg,
+	type State,
+	STATES,
+} from "../src/machine.ts";
+
+const ARGS: CommandArg[] = ["", "q", "n", "s"];
+/** An iteration is open: a plan exists or can be written. */
+const OPEN = { iterationOpen: true };
+/** The quick-pass path: no plan, no spec, no iteration. */
+const QUICK = { iterationOpen: false };
+
+describe("command table", () => {
+	test("every state and argument has a defined outcome", () => {
+		for (const state of STATES) {
+			for (const arg of ARGS) {
+				const outcome = resolve(state, arg);
+				assert.ok(
+					["move", "start-iteration", "abort", "switch", "selector", "error"].includes(outcome.kind),
+					`${state} ${arg} → ${outcome.kind}`,
+				);
+			}
+		}
+	});
+
+	test("forward steps match the README", () => {
+		assert.deepEqual(resolve("IDLE", ""), { kind: "move", to: "S1" });
+		assert.deepEqual(resolve("S1", ""), { kind: "start-iteration", to: "S2" });
+		assert.deepEqual(resolve("S2", ""), { kind: "move", to: "S3" });
+		assert.deepEqual(resolve("S5", ""), { kind: "move", to: "S4" });
+		assert.deepEqual(resolve("S6", ""), { kind: "move", to: "S7" });
+		assert.deepEqual(resolve("S8", ""), { kind: "move", to: "IDLE" });
+		assert.deepEqual(resolve("S7", ""), { kind: "selector" });
+	});
+
+	test("agent-owned states reject /proceed but accept /proceed n", () => {
+		for (const state of ["S3", "S4"] as const) {
+			assert.equal(resolve(state, "").kind, "error");
+			assert.deepEqual(resolve(state, "n"), { kind: "abort", to: "S1" });
+		}
+	});
+
+	test("/proceed q only short-circuits at G0 and G7", () => {
+		assert.deepEqual(resolve("IDLE", "q"), { kind: "move", to: "S5" });
+		assert.deepEqual(resolve("S6", "q"), { kind: "move", to: "S5" });
+		for (const state of ["S1", "S2", "S3", "S4", "S5", "S7", "S8"] as const) {
+			assert.equal(resolve(state, "q").kind, "error", state);
+		}
+	});
+
+	test("/proceed n aborts the iteration from S1–S6 and nowhere else", () => {
+		for (const state of ["S1", "S2", "S3", "S4", "S5", "S6"] as const) {
+			assert.deepEqual(resolve(state, "n"), { kind: "abort", to: "S1" }, state);
+		}
+		for (const state of ["IDLE", "S7", "S8"] as const) {
+			assert.equal(resolve(state, "n").kind, "error", state);
+		}
+	});
+
+	test("/proceed s is never an error at the machine level", () => {
+		for (const state of STATES) assert.deepEqual(resolve(state, "s"), { kind: "switch" });
+	});
+
+	test("argument parsing rejects junk", () => {
+		assert.equal(parseCommandArg(""), "");
+		assert.equal(parseCommandArg(" q "), "q");
+		assert.equal(parseCommandArg("n"), "n");
+		assert.equal(parseCommandArg("s"), "s");
+		assert.equal(parseCommandArg("x"), null);
+		assert.equal(parseCommandArg("q extra"), null);
+	});
+
+	test("validCommands lists only what applies", () => {
+		const open = { iterationOpen: true };
+		const idle = { iterationOpen: false };
+		assert.match(validCommands("S3", open), /workflow|switch/);
+		assert.match(validCommands("IDLE", idle), /\/proceed → S1/);
+		assert.match(validCommands("IDLE", idle), /\/proceed q → S5/);
+		assert.doesNotMatch(validCommands("IDLE", idle), /\/proceed n/);
+		// Abandoning needs a pass to abandon, and S1 only has one mid-iteration.
+		assert.match(validCommands("S1", open), /\/proceed n → abandon the current pass/);
+		assert.doesNotMatch(validCommands("S1", idle), /\/proceed n/);
+		assert.match(validCommands("S5", idle), /\/proceed n → abandon the current pass/, "a quick pass can be abandoned");
+		assert.match(validCommands("S4", idle), /\/proceed n/);
+	});
+});
+
+describe("chat effect", () => {
+	test("IDLE starts, S2–S4 take over, S7 swallows", () => {
+		assert.equal(chatEffect("IDLE"), "start");
+		for (const state of ["S2", "S3", "S4"] as const) assert.equal(chatEffect(state), "takeover", state);
+		assert.equal(chatEffect("S7"), "swallow");
+		for (const state of ["S1", "S5", "S6", "S8"] as const) assert.equal(chatEffect(state), "chat", state);
+	});
+});
+
+describe("handover", () => {
+	test("a human gate into an agent-owned state starts a turn", () => {
+		assert.ok(handoverFor("S1", "S2"));
+		assert.ok(handoverFor("S2", "S3"));
+		assert.ok(handoverFor("S5", "S4"));
+		for (const from of STATES) {
+			if (from === "S8") continue;
+			assert.ok(handoverFor(from, "S8"), `improve from ${from}`);
+		}
+	});
+
+	test("agent-owned and human-owned moves do not", () => {
+		assert.equal(handoverFor("S3", "S4"), null, "advance happens inside a turn");
+		assert.equal(handoverFor("S4", "S6"), null);
+		assert.equal(handoverFor("S3", "S1"), null, "backward advance also happens inside a turn");
+		assert.equal(handoverFor("S4", "S3"), null);
+		assert.equal(handoverFor("S6", "S7"), null);
+		assert.equal(handoverFor("S7", "IDLE"), null);
+		assert.equal(handoverFor("IDLE", "S1"), null);
+		assert.equal(handoverFor("IDLE", "S5"), null, "S5 chat reaches the agent");
+		assert.equal(handoverFor("S6", "S5"), null);
+		assert.equal(handoverFor("S8", "IDLE"), null);
+		assert.equal(handoverFor("S8", "S8"), null, "no duplicate notice");
+	});
+});
+
+describe("policy", () => {
+	test("only S4 and S8 have free shell", () => {
+		for (const state of STATES) {
+			assert.equal(policy(state).shell === "free", state === "S4" || state === "S8", state);
+		}
+	});
+
+	test("only S2, S3, S4 and S8 may edit", () => {
+		const editable = STATES.filter((state) => policy(state).edit !== "none");
+		assert.deepEqual(editable, ["S2", "S3", "S4", "S8"]);
+		assert.equal(policy("S2").edit, "specs");
+		assert.equal(policy("S3").edit, "plan");
+		assert.equal(policy("S4").edit, "any");
+		assert.equal(policy("S8").edit, "workflow");
+	});
+
+	test("only S3 and S4 may advance", () => {
+		const advancing = STATES.filter((state) => policy(state).advance);
+		assert.deepEqual(advancing, ["S3", "S4"]);
+	});
+});
+
+describe("agent-owned gates", () => {
+	test("only S3 and S4 have edges, and the edges are the two exits of the spec", () => {
+		const withEdges = STATES.filter((state) => advanceEdges(state, OPEN).length > 0);
+		assert.deepEqual(withEdges, ["S3", "S4"]);
+		assert.deepEqual(
+			advanceEdges("S3", OPEN).map((edge) => edge.to),
+			["S1", "S4"],
+		);
+		assert.deepEqual(
+			advanceEdges("S4", OPEN).map((edge) => edge.to),
+			["S3", "S6"],
+		);
+	});
+
+	test("a quick pass cannot go back to planning", () => {
+		assert.deepEqual(
+			advanceEdges("S4", QUICK).map((edge) => edge.to),
+			["S6"],
+		);
+		const outcome = resolveAdvance("S4", "S3", QUICK);
+		assert.equal(outcome.kind, "error");
+		if (outcome.kind === "error") assert.match(outcome.message, /holds no iteration/);
+		// The forward step still works, and S3 keeps both edges.
+		assert.deepEqual(resolveAdvance("S4", "S6", QUICK), { kind: "move", to: "S6" });
+		assert.deepEqual(resolveAdvance("S4", "", QUICK), { kind: "move", to: "S6" });
+		assert.deepEqual(advanceEdges("S3", QUICK).map((edge) => edge.to), ["S1", "S4"]);
+	});
+
+	test("the target is explicit, and no target means the forward step", () => {
+		assert.deepEqual(resolveAdvance("S3", "S4", OPEN), { kind: "move", to: "S4" });
+		assert.deepEqual(resolveAdvance("S3", "S1", OPEN), { kind: "move", to: "S1" });
+		assert.deepEqual(resolveAdvance("S4", "S6", OPEN), { kind: "move", to: "S6" });
+		assert.deepEqual(resolveAdvance("S4", "S3", OPEN), { kind: "move", to: "S3" });
+		assert.deepEqual(resolveAdvance("S3", undefined, OPEN), { kind: "move", to: "S4" });
+		assert.deepEqual(resolveAdvance("S4", "", OPEN), { kind: "move", to: "S6" });
+	});
+
+	test("a target that is not an edge is an error naming the allowed ones", () => {
+		for (const from of ["S3", "S4"] as const) {
+			for (const to of STATES) {
+				if (advanceEdges(from, OPEN).some((edge) => edge.to === to)) continue;
+				const outcome = resolveAdvance(from, to, OPEN);
+				assert.equal(outcome.kind, "error", `${from} → ${to}`);
+			}
+		}
+		const outcome = resolveAdvance("S3", "S6", OPEN);
+		assert.equal(outcome.kind, "error");
+		if (outcome.kind === "error") {
+			assert.match(outcome.message, /cannot move S3/);
+			assert.match(outcome.message, /S1 \(something is unclear or out of spec\)/);
+			assert.match(outcome.message, /S4 \(the plan is unambiguous\)/);
+		}
+	});
+
+	test("states without an edge cannot advance at all", () => {
+		for (const state of STATES) {
+			if (state === "S3" || state === "S4") continue;
+			assert.equal(resolveAdvance(state, "S1", OPEN).kind, "error", state);
+			assert.equal(resolveAdvance(state, undefined, OPEN).kind, "error", state);
+		}
+	});
+
+	test("advanceTargets lists what a state allows", () => {
+		assert.match(advanceTargets("S3", OPEN), /^S1 .*, S4 /);
+		assert.match(advanceTargets("S4", OPEN), /^S3 .*, S6 /);
+		assert.match(advanceTargets("S4", QUICK), /^S6 /);
+		assert.equal(advanceTargets("S1", OPEN), "");
+	});
+});
+
+describe("labels and iteration bookkeeping", () => {
+	test("label colours are per state, and blocked/repair win", () => {
+		assert.equal(labelColor("IDLE", { blocked: false, repair: false }), "muted");
+		assert.equal(labelColor("S3", { blocked: false, repair: false }), "accent");
+		assert.equal(labelColor("S4", { blocked: false, repair: false }), "success");
+		assert.equal(labelColor("S6", { blocked: false, repair: false }), "warning");
+		assert.equal(labelColor("S8", { blocked: false, repair: false }), "success");
+		assert.equal(labelColor("S1", { blocked: true, repair: false }), "error");
+		assert.equal(labelColor("S3", { blocked: false, repair: true }), "error");
+	});
+
+	test("labels", () => {
+		assert.equal(label("S3", { repair: false }), "S3 (PLAN)");
+		assert.equal(label("S1", { repair: false }), "S1 (ALIGN)");
+		assert.equal(label("S8", { repair: false }), "S8 (IMPROVE)");
+		assert.equal(label("S5", { repair: false }), "S5 (QUICK)");
+		assert.equal(label("IDLE", { repair: false }), "IDLE");
+		assert.equal(label("S3", { repair: true }), "S8 (REPAIR)");
+	});
+
+	test("an iteration may be open in S1–S6 and S8, and only starting an iteration writes it", () => {
+		assert.deepEqual(
+			STATES.filter((state) => canOwnIteration(state)),
+			["S1", "S2", "S3", "S4", "S5", "S6", "S8"],
+		);
+
+		// The iteration record exists only while an iteration is open, so entering a quick pass
+		// never takes it.
+		const iterationMoves = STATES.filter((state) => resolve(state, "").kind === "start-iteration");
+		assert.deepEqual(iterationMoves, ["S1"], "starting an iteration is the only move that writes the record");
+		assert.deepEqual(resolve("IDLE", "q"), { kind: "move", to: "S5" });
+
+		// Where the state proves an iteration, and where a session without a record is a quick pass.
+		assert.deepEqual(ITERATION_STATES, ["S2", "S3"]);
+		assert.deepEqual(QUICK_PASS_STATES, ["S4", "S5", "S6"]);
+	});
+});
+
+describe("prompt", () => {
+	const ctx = {
+		blockedBy: null,
+		repair: false,
+		specsDir: "/repo/specs/",
+		planFile: "PLAN.md",
+		workflowDir: "/repo/workflow/",
+		iteration: null,
+	};
+
+	test("names the state and its exit mechanism", () => {
+		assert.match(statePrompt("S2", ctx), /Workflow state: S2/);
+		assert.match(statePrompt("S2", ctx), /directly under \/repo\/specs\//);
+		assert.match(statePrompt("S3", ctx), new RegExp(ADVANCE_TOOL));
+		assert.match(statePrompt("S1", ctx), new RegExp(GATED_SHELL_TOOL));
+		assert.doesNotMatch(statePrompt("S4", ctx), new RegExp(GATED_SHELL_TOOL));
+	});
+
+	test("the state is named once", () => {
+		assert.doesNotMatch(statePrompt("S3", ctx), /Current state:/);
+		assert.equal(statePrompt("S3", ctx).match(/Workflow state: S3/g)?.length, 1);
+	});
+
+	test("S1 asks for the readiness report, S2–S4 warn about the takeover", () => {
+		assert.match(statePrompt("S1", ctx), /say so and stop/);
+		for (const state of ["S2", "S3", "S4"] as const) {
+			assert.match(statePrompt(state, ctx), /returns to S1/, state);
+		}
+	});
+
+	test("S3 and S4 name the call, including the backward edge", () => {
+		assert.match(statePrompt("S3", ctx), /workflow_advance\(\{ state: "S4" \}\)/);
+		assert.match(statePrompt("S3", ctx), /workflow_advance\(\{ state: "S1" \}\)/);
+		assert.match(statePrompt("S4", ctx), /workflow_advance\(\{ state: "S6" \}\)/);
+		assert.match(statePrompt("S4", ctx), /workflow_advance\(\{ state: "S3" \}\)/);
+		assert.match(statePrompt("S3", ctx), /Allowed targets: S1 .*, S4 /);
+		assert.doesNotMatch(statePrompt("S5", ctx), new RegExp(ADVANCE_TOOL));
+	});
+
+	test("every state names the way out of the workflow", () => {
+		for (const state of STATES) {
+			assert.match(statePrompt(state, ctx), /\/workflow improve/, state);
+		}
+	});
+
+	test("blocked and repair variants are explicit", () => {
+		const blocked = statePrompt("S1", {
+			...ctx,
+			blockedBy: { state: "S3", sessionId: "abcdef1234" },
+		});
+		assert.match(blocked, /Blocked: session abcdef12/);
+		const repair = statePrompt("S3", { ...ctx, repair: true });
+		assert.match(repair, /REPAIR MODE/);
+		assert.match(repair, /\/workflow disable/);
+	});
+
+	test("every state produces a prompt", () => {
+		for (const state of STATES) {
+			const prompt = statePrompt(state, ctx);
+			assert.ok(prompt.length > 40, state);
+			assert.match(prompt, /Must not:/, state);
+		}
+	});
+});
