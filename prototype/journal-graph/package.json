@@ -1,0 +1,27 @@
+{
+  "name": "journal-graph",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "compile": "node src/cli.ts compile",
+    "serve": "node src/cli.ts serve",
+    "eval": "node src/cli.ts eval",
+    "dev": "vite",
+    "build:ui": "vite build",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.9.2",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.0.4",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.11"
+  }
+}

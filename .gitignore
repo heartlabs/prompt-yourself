@@ -1,3 +1,6 @@
+# Throwaway local demo (see demo/README.md)
+/demo/
+
 node_modules/
 .env
 dist/
