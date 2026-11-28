@@ -1,87 +1,90 @@
-# Plan — iteration 1
+# Plan — iteration 2
 
-> completed 2026-11-27
+> completed 2026-11-28
 
-Iteration 1 in the workflow scope. The spec is `workflow/specs/workflow.md`; the scope
-model it runs in is `workflow/specs/workflow-scopes.md`.
+Technical plan for the work of this iteration. The spec is in `specs/`; where this
+plan and a spec disagree, the spec wins and we stop.
 
-**Goal** — make the written record true and fix the one behaviour the new spec changes.
-Docs plus one behaviour; no other code.
+- One iteration only. Every step concrete and verifiable.
+- Do not plan past the spec. A gap is a spec problem: take the work back with
+  `workflow_advance({ state: "S1" })`.
+- This file is replaced when the next iteration starts. The finished plan is moved
+  to `archive/PLAN-<id>.md`.
 
-**Already landed before this plan, and not in it** — `/workflow repair` in the code and in
-`specs/workflow.md` (the spec part was done in `S2` of this iteration); repair mode lends
-`edit`/`write`/the shell and records nothing; `toolBaseline` returns an *unknown* baseline
-instead of adopting a governed set.
+Spec: `specs/spike-iterations.md` (new) and the `Spike artifacts` bullet in `specs/workflow.md`.
+
+## Scope
+
+The whole implementation is one behaviour: **the plugin deletes `<scope root>/spike-scratch/` when
+an iteration ends.** Nothing else from the new spec is code — the folder is created by the agent, its
+`.gitignore` is written by the agent, the spec is archived by the agent, and no state prompt mentions
+spikes.
+
+Two endings, exactly as the spec names them: entering `S7`, and `/proceed n`. Not a scope switch, not
+any other move.
+
+Not in this scope: a tool that creates the folder, plugin-written `.gitignore`, automatic archiving
+of the spike spec, any prompt text, any repair-mode check for a leftover folder.
 
 ## Steps
 
-### 1. `/workflow project` must not start work — `workflow/src/extension.ts`
+1. **Constants and helper in `src/artifacts.ts`.** `export const SCRATCH_DIR = "spike-scratch"` next
+   to `PLAN_FILE`/`ARCHIVE_DIR`, and `export function clearScratch(scopeRoot: string): void` that
+   removes `join(scopeRoot, SCRATCH_DIR)` recursively. It never throws: a missing folder is the
+   normal case (`force: true`), and an unexpected filesystem error is swallowed, because cleanup may
+   never break a state transition. One short comment saying that.
 
-- `switchScope(ctx, to, options?: { start?: boolean })`: only with `start: true` does an
-  `IDLE` target become `S1` (`if (options?.start === true && states[to] === "IDLE")`).
-- Callers: `/workflow improve` and the `S7` selector's *Work on the workflow* pass
-  `{ start: true }`; `/workflow project` passes nothing.
-- Nothing else changes: the abort, the `persist`, the focus path, the handover choice
-  and the notice stay exactly as they are.
+2. **Call site — completing the iteration.** In `applyState` (`src/extension.ts`), inside the
+   existing `if (next === "S7")` block, call `clearScratch(rootOf(ctx.cwd, scope))` next to
+   `markPlan`. It must stay **before** the `if (scope !== current) return;` early exit, so an
+   iteration that ends in the other scope is cleaned too.
 
-### 2. Tests — `workflow/test/extension.test.ts`
+3. **Call site — aborting the iteration.** In the `/proceed n` branch (`outcome.kind === "abort"`,
+   next to `markPlan(..., "aborted", ...)` and `clearIterationRecord`), call
+   `clearScratch(rootOf(ctx.cwd, scope))` for the scope being abandoned. `/proceed n` in a quick pass
+   has no iteration, but the folder may still exist from its `S4`; deleting it there is the same
+   action and costs nothing.
 
-- In `improve switches to the workflow scope from every state and leaves the project
-  alone`, the return assertion becomes `stateOf(state) === setupState` for every state,
-  `IDLE` included — no `S1` special case.
-- New test: leave the project scope in `IDLE`, switch to the workflow scope, then
-  `/workflow project` — the scope is back in `IDLE`, the badge reads `IDLE`, and no
-  turn was started (`h.messages` unchanged).
-- Keep: `/workflow improve` from a project `IDLE` still lands in `S1 (ALIGN · WORKFLOW)`
-  with one turn. That is the existing behaviour and one of the existing assertions.
+4. **Leave every other transition alone.** No call in `switchScope`, in `endsIteration`, in
+   `enterRepair`, or in `applyState` for anything but `S7` — a paused iteration must find its
+   workbench when it resumes.
 
-### 3. `workflow/TODO.md`
-
-- Delete the `## Spec vs code` entry: the spec now describes what the code does.
-- The intro line still says the spec is `README.md`; it becomes `specs/workflow.md`.
-- Record the one gap this iteration does not close, and name it precisely: a session whose
-  baseline is **unknown** — first seen while the plugin already governed it — can never edit
-  again until the human restores the tools while the workflow is off (`/workflow disable`,
-  `/reload`, `/workflow enable`). The plugin will not guess, because guessing is what handed a
-  session tools it never had. It names `toolBaseline` in `src/extension.ts` and the recovery.
-
-### 4. `workflow/CACHE.md`
-
-- Trace path `<agent-dir>/workflow/<session-dir-slug>.requests.jsonl` →
-  `<project-slug>.requests.jsonl`, and the field list gains `scope`.
-- `README.md` → Running the plugin → `workflow.md` → Running the plugin.
-- The quoted test count is stale; replace it with the current number.
-
-### 5. `workflow/README.md` (pointer)
-
-Name both spec files: `specs/workflow.md` (the machine) and `specs/workflow-scopes.md`
-(the scope model).
-
-### 6. Verify
-
-See Verification. No step is done until the suite is green.
+5. **Tests in `test/extension.test.ts`**, using the existing `setup()` (its `root` is the project
+   scope root) and helpers (`walkToS3`, `h.command`):
+   - `S7 clears the scratch folder` — create `root/spike-scratch/throwaway.js` plus its
+     `.gitignore`, walk to `S6`, `/proceed` into `S7`, assert the folder no longer exists and the
+     state is `S7`.
+   - `/proceed n clears the scratch folder` — create it, `walkToS3`, `h.command("n")`, assert gone
+     and state `S1`.
+   - `a scope switch keeps it` — create it, `/workflow improve`, assert it still exists and the
+     project scope's state is unchanged.
+   - `a missing folder is not an error` — no folder at all, `/proceed` into `S7`, assert `S7` and no
+     throw.
+   - `scopes are cleaned independently` — create `root/spike-scratch/` and
+     `root/workflow/spike-scratch/`, end the workflow scope's iteration at `S7`, assert the project
+     scope's folder survives. (If the harness cannot hold two scopes in one context, fall back to a
+     unit test of `clearScratch` on a temp dir instead of the integration test.)
 
 ## Verification
 
-1. `cd workflow && npm run check` — typecheck plus **171** tests green (170 now, plus
-   the one new test). Nothing here needs `sample-journal` or `sample-journal-25`.
-2. `grep -rn "session-dir-slug\|IMPROVING\|by the same rules" workflow/CACHE.md
-   workflow/GOTCHAS.md workflow/README.md workflow/TODO.md workflow/specs/` → no hits.
-   Deliberately scoped to the living docs: this plan and the archives may quote the old
-   strings, and they are history, not claims.
-3. `grep -n "Nothing open" workflow/TODO.md` → no hit; the new gap names
-   `src/extension.ts`, `toolBaseline` and the unknown baseline.
-4. Read the four docs back and check each claim against the code: `/workflow`,
-   `workflow_state`, the badge and the record/trace paths are the ones the docs name.
-5. Manual, after `/reload` at `S6`: `/workflow project` returns to the project scope's
-   `S6` with **no** handover turn, `/workflow improve` returns to the workflow scope's
-   `S6` with none, and the badge changes scope word only. The `IDLE` case is the new
-   test's job, not a hand check.
+- `cd workflow && npm run check` — typecheck plus the full suite. The suite must pass with 0
+  failures; its count is the baseline plus the new tests (last measured in this session: 175, so
+  180). If the baseline turns out to be different, record the real number in the report instead of
+  forcing this one — the requirement is that no existing test changed its expectation.
+- The four (or five) new tests are named in the output, so their presence is visible in the test
+  log, not only in the diff.
+- `grep -n "clearScratch" src/extension.ts` shows exactly the two call sites, both in endings — that
+  is the spec's "not on a scope switch" checked by reading, since no test can prove the absence of a
+  call everywhere else.
+- Manual sanity, no compile needed: with the plugin reloaded, create `workflow/spike-scratch/`, walk
+  to `S7`, and see it gone. If the session is not reloadable in this iteration, say so in the report
+  and leave it to `S6`.
 
-## Not in this iteration
+## Assumptions
 
-- The tool capture itself: fixed before this iteration started — `toolBaseline` returns an
-  unknown baseline instead of a governed one, and repair mode lends tools without recording
-  them. Only the gap recorded in step 3 remains.
-- Any other code change, or any behaviour the two specs do not describe.
-- The project scope: still frozen in `S6`, iteration 3, until the human switches back.
+- `rootOf(cwd, scope)` (`src/scope.ts`) is the only path logic needed: it already returns the
+  project root or `<project>/workflow`. (Verified while writing this plan.)
+- `/proceed n` and `S7` are the only two places an iteration ends — checked in `src/extension.ts`:
+  `markPlan(..., "completed")` in `applyState`, `markPlan(..., "aborted")` in the abort branch.
+- The test harness's `setup()` exposes `root` as the project scope root, which is where the scratch
+  folder has to appear for the project-scope tests.

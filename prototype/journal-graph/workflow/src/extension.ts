@@ -45,6 +45,7 @@ import {
 import { recordPathFor, tracePathFor } from "./iteration-record.ts";
 import { WorkflowEditor } from "./editor.ts";
 import {
+	clearScratch,
 	markPlan,
 	nextIterationId,
 	planFileIterationId,
@@ -471,6 +472,8 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		// only the plan of this iteration is marked, never one a quick pass left over.
 		if (next === "S7") {
 			markPlan(planPath(ctx, scope), templatePath(ctx), "completed", mine ? record.iterationId : null);
+			// A completed iteration takes its workbench with it; a paused one keeps it.
+			clearScratch(rootOf(ctx.cwd, scope));
 		}
 
 		if (mine) {
@@ -1126,6 +1129,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 							return;
 						}
 						if (!ctx.isIdle()) ctx.abort();
+						clearScratch(rootOf(ctx.cwd, scope));
 						applyState(ctx, outcome.to);
 						ctx.ui.notify(
 							"Quick pass abandoned. It had no plan and no iteration, so there is nothing to mark and nothing to release.",
@@ -1135,6 +1139,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 					}
 					if (!ctx.isIdle()) ctx.abort();
 					markPlan(planPath(ctx, scope), templatePath(ctx), "aborted", mine.iterationId);
+					clearScratch(rootOf(ctx.cwd, scope));
 					clearIterationRecord(recordPath(ctx, scope), me);
 					// We ended the iteration ourselves: without this, the next consistency check
 					// would read the missing record as a lost one and warn about it.

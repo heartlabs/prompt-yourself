@@ -20,6 +20,7 @@ import {
 	tracePathFor,
 } from "../src/iteration-record.ts";
 import workflowExtension from "../src/extension.ts";
+import { clearScratch } from "../src/artifacts.ts";
 import { ADVANCE_TOOL, GATED_SHELL_TOOL, READ_TOOLS, STATE_TOOL, statePrompt } from "../src/machine.ts";
 
 const STATUS = "workflow";
@@ -1823,6 +1824,76 @@ describe("iterations", () => {
 			previous: { IDLE: "IDLE" },
 		});
 		assert.equal(stateOf(state), "S2");
+	});
+});
+
+describe("spike scratch", () => {
+	const scratch = () => join(root, "spike-scratch");
+	const seed = () => {
+		mkdirSync(scratch(), { recursive: true });
+		writeFileSync(join(scratch(), ".gitignore"), "*\n!/.gitignore\n", "utf8");
+		writeFileSync(join(scratch(), "probe.js"), "1\n", "utf8");
+	};
+	const walkToS6 = async (h: ReturnType<typeof harness>, ctx: any) => {
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		await h.command("", ctx); // S2, iteration 1
+		await h.command("", ctx); // S3
+		await h.advance(ctx); // S4
+		await h.advance(ctx); // S6
+	};
+
+	test("completing the iteration at S7 removes it", async () => {
+		const { h, ctx, state } = setup();
+		await walkToS6(h, ctx);
+		seed();
+		await h.command("", ctx); // S6 → S7
+		assert.equal(stateOf(state), "S7");
+		assert.equal(existsSync(scratch()), false, "the workbench does not survive the iteration");
+	});
+
+	test("aborting with /proceed n removes it", async () => {
+		const { h, ctx, state } = setup();
+		await walkToS6(h, ctx);
+		seed();
+		await h.command("n", ctx); // abort → S1
+		assert.equal(stateOf(state), "S1");
+		assert.equal(existsSync(scratch()), false);
+	});
+
+	test("a scope switch keeps it for the paused iteration", async () => {
+		const { h, ctx } = setup();
+		await h.sessionStart(ctx);
+		seed();
+		await h.workflow("improve", ctx);
+		assert.equal(existsSync(scratch()), true, "the paused iteration finds its workbench on resume");
+	});
+
+	test("a missing folder is not an error", async () => {
+		const { h, ctx, state } = setup();
+		await walkToS6(h, ctx);
+		assert.equal(existsSync(scratch()), false);
+		await h.command("", ctx); // S6 → S7
+		assert.equal(stateOf(state), "S7", "cleanup never blocks the ending");
+	});
+
+	test("cleanup touches only the root it is given", () => {
+		const other = mkdtempSync(join(tmpdir(), "wf-scratch-"));
+		try {
+			mkdirSync(join(other, "spike-scratch", "deep"), { recursive: true });
+			writeFileSync(join(other, "spike-scratch", "deep", "probe.js"), "1\n", "utf8");
+			mkdirSync(join(other, "keep", "spike-scratch"), { recursive: true });
+			clearScratch(other);
+			assert.equal(existsSync(join(other, "spike-scratch")), false);
+			assert.equal(
+				existsSync(join(other, "keep", "spike-scratch")),
+				true,
+				"a nested folder is not a scope root",
+			);
+			clearScratch(join(other, "nowhere")); // a missing root must not throw
+		} finally {
+			rmSync(other, { recursive: true, force: true });
+		}
 	});
 });
 

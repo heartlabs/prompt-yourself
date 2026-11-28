@@ -15,6 +15,7 @@ import {
 	readFileSync,
 	readdirSync,
 	renameSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +25,22 @@ import type { State } from "./machine.ts";
 export const PLAN_FILE = "PLAN.md";
 export const ARCHIVE_DIR = "archive";
 export const TEMPLATE_FILE = join("workflow", "templates", "PLAN.md");
+
+/** The workbench of a spike iteration. SPEC: ../specs/spike-iterations.md */
+export const SCRATCH_DIR = "spike-scratch";
+
+/**
+ * Remove a scope's spike scratch folder. Called only where an iteration ends, so a paused
+ * iteration keeps its workbench. A missing folder is the normal case. It never throws: cleanup
+ * may not break a state transition, and a leftover folder is a nuisance, not a defect.
+ */
+export function clearScratch(scopeRoot: string): void {
+	try {
+		rmSync(join(scopeRoot, SCRATCH_DIR), { recursive: true, force: true });
+	} catch {
+		// best effort by definition
+	}
+}
 
 /** The one line the plugin writes above the template. */
 export function planHeading(iterationId: number): string {
