@@ -18,6 +18,7 @@ import {
 	resolve,
 	resolveAdvance,
 	statePrompt,
+	switchHandover,
 	validCommands,
 	type CommandArg,
 	type State,
@@ -49,8 +50,9 @@ describe("command table", () => {
 		assert.deepEqual(resolve("S2", ""), { kind: "move", to: "S3" });
 		assert.deepEqual(resolve("S5", ""), { kind: "move", to: "S4" });
 		assert.deepEqual(resolve("S6", ""), { kind: "move", to: "S7" });
-		assert.deepEqual(resolve("S8", ""), { kind: "move", to: "IDLE" });
 		assert.deepEqual(resolve("S7", ""), { kind: "selector" });
+		// S8 is repair mode: it has no way out and is not a forward step from anywhere.
+		assert.equal(resolve("S8", "").kind, "error");
 	});
 
 	test("agent-owned states reject /proceed but accept /proceed n", () => {
@@ -119,10 +121,8 @@ describe("handover", () => {
 		assert.ok(handoverFor("S1", "S2"));
 		assert.ok(handoverFor("S2", "S3"));
 		assert.ok(handoverFor("S5", "S4"));
-		for (const from of STATES) {
-			if (from === "S8") continue;
-			assert.ok(handoverFor(from, "S8"), `improve from ${from}`);
-		}
+		// Nothing hands over into S8 any more: repair mode is entered, never moved to.
+		for (const from of STATES) assert.equal(handoverFor(from, "S8"), null, `into S8 from ${from}`);
 	});
 
 	test("agent-owned and human-owned moves do not", () => {
@@ -136,7 +136,6 @@ describe("handover", () => {
 		assert.equal(handoverFor("IDLE", "S5"), null, "S5 chat reaches the agent");
 		assert.equal(handoverFor("S6", "S5"), null);
 		assert.equal(handoverFor("S8", "IDLE"), null);
-		assert.equal(handoverFor("S8", "S8"), null, "no duplicate notice");
 	});
 });
 
@@ -238,7 +237,7 @@ describe("labels and iteration bookkeeping", () => {
 		assert.equal(labelColor("S3", { blocked: false, repair: false }), "accent");
 		assert.equal(labelColor("S4", { blocked: false, repair: false }), "success");
 		assert.equal(labelColor("S6", { blocked: false, repair: false }), "warning");
-		assert.equal(labelColor("S8", { blocked: false, repair: false }), "success");
+		assert.equal(labelColor("S8", { blocked: false, repair: false }), "error");
 		assert.equal(labelColor("S1", { blocked: true, repair: false }), "error");
 		assert.equal(labelColor("S3", { blocked: false, repair: true }), "error");
 	});
@@ -246,16 +245,43 @@ describe("labels and iteration bookkeeping", () => {
 	test("labels", () => {
 		assert.equal(label("S3", { repair: false }), "S3 (PLAN)");
 		assert.equal(label("S1", { repair: false }), "S1 (ALIGN)");
-		assert.equal(label("S8", { repair: false }), "S8 (IMPROVE)");
+		assert.equal(label("S8", { repair: false }), "S8 (REPAIR)");
 		assert.equal(label("S5", { repair: false }), "S5 (QUICK)");
 		assert.equal(label("IDLE", { repair: false }), "IDLE");
 		assert.equal(label("S3", { repair: true }), "S8 (REPAIR)");
 	});
 
-	test("an iteration may be open in S1–S6 and S8, and only starting an iteration writes it", () => {
+	test("the workflow scope is marked, the project scope is not", () => {
+		assert.equal(label("S3", { repair: false, scope: "workflow" }), "S3 (PLAN · WORKFLOW)");
+		assert.equal(label("S3", { repair: false, scope: "project" }), "S3 (PLAN)");
+		assert.equal(label("IDLE", { repair: false, scope: "workflow" }), "IDLE (WORKFLOW)");
+		// The scope word comes before the quick-pass marker, and repair outranks both.
+		assert.equal(
+			label("S4", { repair: false, quickPass: true, scope: "workflow" }),
+			"S4 (IMPLEMENT · WORKFLOW · NO ITERATION)",
+		);
+		assert.equal(label("S4", { repair: true, scope: "workflow" }), "S8 (REPAIR)");
+	});
+
+	test("labels mark a quick pass only where one can be live", () => {
+		assert.equal(label("S4", { repair: false, quickPass: true }), "S4 (IMPLEMENT · NO ITERATION)");
+		assert.equal(label("S5", { repair: false, quickPass: true }), "S5 (QUICK · NO ITERATION)");
+		assert.equal(label("S6", { repair: false, quickPass: true }), "S6 (TEST · NO ITERATION)");
+		// An iteration of our own is not a quick pass.
+		assert.equal(label("S4", { repair: false, quickPass: false }), "S4 (IMPLEMENT)");
+		// States outside S4–S6 have no quick pass to mark.
+		assert.equal(label("S3", { repair: false, quickPass: true }), "S3 (PLAN)");
+		assert.equal(label("S8", { repair: false, quickPass: true }), "S8 (REPAIR)");
+		assert.equal(label("IDLE", { repair: false, quickPass: true }), "IDLE");
+		// Repair outranks the marker.
+		assert.equal(label("S4", { repair: true, quickPass: true }), "S8 (REPAIR)");
+	});
+
+	test("an iteration may be open in S1–S6, and only starting an iteration writes it", () => {
+		// S8 is repair mode: it never takes an iteration, so a record naming it is impossible.
 		assert.deepEqual(
 			STATES.filter((state) => canOwnIteration(state)),
-			["S1", "S2", "S3", "S4", "S5", "S6", "S8"],
+			["S1", "S2", "S3", "S4", "S5", "S6"],
 		);
 
 		// The iteration record exists only while an iteration is open, so entering a quick pass
@@ -274,9 +300,12 @@ describe("prompt", () => {
 	const ctx = {
 		blockedBy: null,
 		repair: false,
+		scope: "project" as const,
+		scopeRoot: "/repo",
 		specsDir: "/repo/specs/",
-		planFile: "PLAN.md",
+		planFile: "/repo/PLAN.md",
 		workflowDir: "/repo/workflow/",
+		otherScope: { scope: "workflow" as const, state: "IDLE" as const, iteration: null },
 		iteration: null,
 	};
 
@@ -332,5 +361,45 @@ describe("prompt", () => {
 			assert.ok(prompt.length > 40, state);
 			assert.match(prompt, /Must not:/, state);
 		}
+	});
+});
+
+describe("scope switching", () => {
+	test("an agent-owned state gets a turn back; the others do not need one", () => {
+		for (const state of ["S1", "S2", "S3", "S4"] as const) {
+			assert.ok(switchHandover("workflow", state), state);
+		}
+		for (const state of ["IDLE", "S5", "S6", "S7", "S8"] as const) {
+			assert.equal(switchHandover("workflow", state), null, state);
+		}
+		assert.match(switchHandover("workflow", "S3") ?? "", /workflow scope/);
+		assert.match(switchHandover("project", "S1") ?? "", /project scope/);
+	});
+});
+
+describe("the prompt names its scope", () => {
+	const ctx = {
+		blockedBy: null,
+		repair: false,
+		scope: "workflow" as const,
+		scopeRoot: "/repo/workflow",
+		specsDir: "/repo/workflow/specs/",
+		planFile: "/repo/workflow/PLAN.md",
+		workflowDir: "/repo/workflow/",
+		otherScope: { scope: "project" as const, state: "S4" as const, iteration: 3 },
+		iteration: 1,
+	};
+
+	test("the header and the paths are the current scope's", () => {
+		const prompt = statePrompt("S3", ctx);
+		assert.match(prompt, /## Workflow state: S3 · iteration 1 · scope workflow/);
+		assert.match(prompt, /\/repo\/workflow\/PLAN\.md/);
+		assert.match(prompt, /The other scope is project, in S4 · iteration 3/);
+	});
+
+	test("without a scope (repair) nothing is claimed about one", () => {
+		const prompt = statePrompt("S3", { ...ctx, repair: true, scope: null, otherScope: null });
+		assert.doesNotMatch(prompt, /scope workflow/);
+		assert.doesNotMatch(prompt, /other scope/);
 	});
 });

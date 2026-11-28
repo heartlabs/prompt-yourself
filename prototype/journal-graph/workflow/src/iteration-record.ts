@@ -1,10 +1,11 @@
 /**
- * Cross-session iteration record: one workflow iteration at a time per project.
+ * Cross-session iteration record: one workflow iteration at a time per scope.
  *
- * SPEC: ../../README.md → Coordination
+ * SPEC: ../../specs/workflow-scopes.md → Records
  *
- * Storage: `<agent-dir>/workflow/<session-slug>.json`, next to `sessions/`,
- * keyed the same way pi keys session directories.
+ * Storage: `<agent-dir>/workflow/<session-slug>.<scope>.json`, next to
+ * `sessions/`, keyed the same way pi keys session directories. One file per scope:
+ * a scope is the unit of work, so no file ever holds another scope's iteration.
  *
  * The iteration record names a *session*, never a process: it survives exit,
  * crash and kill, so resuming that session later continues where it stopped.
@@ -13,6 +14,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ITERATION_STATES, canOwnIteration, isState, type State } from "./machine.ts";
+import type { Scope } from "./scope.ts";
 
 export interface IterationRecord {
 	sessionId: string;
@@ -31,6 +33,11 @@ export interface IterationRecordFile {
 	lastIterationId: number;
 	/** Sessions closed "backstage" from the S6 dialog. Consumed on next open. */
 	closed: Record<string, { at: string }>;
+	/**
+	 * Sessions another session switched to, asking that *this* scope be made current
+	 * there. Presence in a scope's file is what names the scope; consumed on next open.
+	 */
+	focus: Record<string, { at: string }>;
 }
 
 const LOCK_STALE_MS = 10_000;
@@ -41,8 +48,8 @@ export function recordsDir(sessionDir: string): string {
 	return join(dirname(dirname(sessionDir)), "workflow");
 }
 
-export function recordPathFor(sessionDir: string): string {
-	return join(recordsDir(sessionDir), `${basename(sessionDir)}.json`);
+export function recordPathFor(sessionDir: string, scope: Scope): string {
+	return join(recordsDir(sessionDir), `${basename(sessionDir)}.${scope}.json`);
 }
 
 /**
@@ -55,7 +62,16 @@ export function tracePathFor(sessionDir: string): string {
 }
 
 export function emptyRecordFile(): IterationRecordFile {
-	return { version: 3, iteration: null, lastIterationId: 0, closed: {} };
+	return { version: 3, iteration: null, lastIterationId: 0, closed: {}, focus: {} };
+}
+
+function sessionMap(value: unknown): Record<string, { at: string }> {
+	if (!value || typeof value !== "object") return {};
+	const entries = Object.entries(value as Record<string, unknown>).filter(
+		(entry): entry is [string, { at: string }] =>
+			Boolean(entry[1]) && typeof (entry[1] as { at?: unknown }).at === "string",
+	);
+	return Object.fromEntries(entries);
 }
 
 export function readRecordFile(file: string): IterationRecordFile {
@@ -72,9 +88,9 @@ export function readRecordFile(file: string): IterationRecordFile {
 			typeof parsed.lastIterationId === "number" && Number.isInteger(parsed.lastIterationId) && parsed.lastIterationId > 0
 				? parsed.lastIterationId
 				: (iteration?.iterationId ?? 0);
-		const closed =
-			parsed.closed && typeof parsed.closed === "object" ? (parsed.closed as IterationRecordFile["closed"]) : {};
-		return { version: 3, iteration, lastIterationId, closed };
+		const closed = sessionMap(parsed.closed);
+		const focus = sessionMap(parsed.focus);
+		return { version: 3, iteration, lastIterationId, closed, focus };
 	} catch {
 		// A corrupt iteration record file must never block the human: start clean.
 		return emptyRecordFile();
@@ -230,6 +246,30 @@ export function consumeClosed(file: string, sessionId: string): boolean {
 		const data = readRecordFile(file);
 		if (!data.closed[sessionId]) return false;
 		delete data.closed[sessionId];
+		writeRecordFile(file, data);
+		return true;
+	});
+}
+
+/**
+ * Ask a session to make this scope current next time it opens. Written when
+ * `/proceed s` switches to a session that is in the other scope: the switch itself
+ * cannot touch that session's state, so the intent is left where it will be read.
+ */
+export function markFocus(file: string, sessionId: string): void {
+	withRecordLock(file, () => {
+		const data = readRecordFile(file);
+		data.focus[sessionId] = { at: new Date().toISOString() };
+		writeRecordFile(file, data);
+	});
+}
+
+/** True if this session was asked to focus this scope. Consumes the mark. */
+export function consumeFocus(file: string, sessionId: string): boolean {
+	return withRecordLock(file, () => {
+		const data = readRecordFile(file);
+		if (!data.focus[sessionId]) return false;
+		delete data.focus[sessionId];
 		writeRecordFile(file, data);
 		return true;
 	});

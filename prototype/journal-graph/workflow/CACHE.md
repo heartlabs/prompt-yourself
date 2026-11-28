@@ -1,7 +1,7 @@
 # Provider cache — open investigation
 
 **Status (2026-11-27):** waiting on a few real sessions. No change to the state machine,
-nothing decided. `npm run check` green (102 tests).
+nothing decided. `npm run check` green (171 tests).
 
 **Question** — does the workflow plugin cost more DeepSeek cache misses than necessary, and
 what is the smallest change that fixes it?
@@ -40,12 +40,12 @@ Over the 9 sessions in `~/.pi/agent/sessions/--…-journal-graph--/` (873 reques
 ## What is in the repo for this
 
 - `src/extension.ts` — `traceRequest()` appends one line per model request to
-  `<agent-dir>/workflow/<session-dir-slug>.requests.jsonl`:
-  `at, state, repair, patched, messages, section (sha1[:12]), sectionLength, tools`.
+  `<agent-dir>/workflow/<project-slug>.requests.jsonl`:
+  `at, state, scope, repair, patched, messages, section (sha1[:12]), sectionLength, tools`.
   Written from `context_with_system`; it never reaches the model and is never read back.
 - `tools/cache-report.mjs <session-dir>` — per miss: state, `patched`, prompt / cacheRead /
   re-read, `cause=plugin tools|other`, plus totals. Read-only.
-- `README.md` → Running the plugin — both are documented.
+- `specs/workflow.md` → Running the plugin — both are documented.
 - `test/extension.test.ts` — "every model request is traced next to the iteration record".
 
 ## The evaluation (what to do next session)

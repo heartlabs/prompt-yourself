@@ -8,6 +8,8 @@ import type { State } from "../src/machine.ts";
 import {
 	clearIterationRecord,
 	consumeClosed,
+	consumeFocus,
+	markFocus,
 	markClosed,
 	readIterationRecord,
 	readRecordFile,
@@ -24,7 +26,7 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "wf-record-"));
 	// <agent-dir>/sessions/<slug>, like pi lays it out.
 	const sessionDir = join(dir, "agent", "sessions", "--repo--");
-	file = recordPathFor(sessionDir);
+	file = recordPathFor(sessionDir, "project");
 });
 
 afterEach(() => {
@@ -32,9 +34,26 @@ afterEach(() => {
 });
 
 describe("paths", () => {
-	test("records live beside sessions, keyed by session-directory slug", () => {
-		assert.equal(recordsDir(join(dir, "agent", "sessions", "--repo--")), join(dir, "agent", "workflow"));
-		assert.equal(file, join(dir, "agent", "workflow", "--repo--.json"));
+	test("records live beside sessions, one file per scope", () => {
+		const sessionDir = join(dir, "agent", "sessions", "--repo--");
+		assert.equal(recordsDir(sessionDir), join(dir, "agent", "workflow"));
+		assert.equal(file, join(dir, "agent", "workflow", "--repo--.project.json"));
+		assert.equal(
+			recordPathFor(sessionDir, "workflow"),
+			join(dir, "agent", "workflow", "--repo--.workflow.json"),
+		);
+	});
+
+	test("the two scopes' files never hold each other's iteration", () => {
+		const other = recordPathFor(join(dir, "agent", "sessions", "--repo--"), "workflow");
+		takeIterationRecord(file, "A", "/a.jsonl", "S2", 1);
+		takeIterationRecord(other, "A", "/a.jsonl", "S2", 1);
+		clearIterationRecord(file, "A");
+
+		assert.equal(readIterationRecord(file), null);
+		assert.equal(readIterationRecord(other)?.iterationId, 1, "the other scope is untouched");
+		assert.equal(readRecordFile(other).lastIterationId, 1);
+		assert.notEqual(file, other);
 	});
 });
 
@@ -126,17 +145,37 @@ describe("repair detection", () => {
 		}
 		// Everywhere else a session with no record may be a quick pass, so a record that
 		// is not ours is none of our business.
-		for (const state of ["IDLE", "S1", "S4", "S5", "S6", "S7", "S8"] as const) {
+		for (const state of ["IDLE", "S1", "S4", "S5", "S6", "S7"] as const) {
 			assert.equal(recordConflict(holder, "A", state), false, state);
 		}
 	});
 
-	test("a record may name S1–S6 and S8, nothing else", () => {
-		for (const state of ["S1", "S2", "S3", "S4", "S5", "S6", "S8"]) {
+	test("a record may name S1–S6, nothing else", () => {
+		for (const state of ["S1", "S2", "S3", "S4", "S5", "S6"]) {
 			assert.equal(recordConflict(record(state), "A", "S3"), false, state);
 		}
-		for (const state of ["S7", "IDLE"] as const) {
+		// S8 is repair mode and can hold no iteration, so a record naming it is a bug.
+		for (const state of ["S7", "S8", "IDLE"] as const) {
 			assert.equal(recordConflict(record(state), "A", state), true, state);
 		}
+	});
+});
+
+describe("focus", () => {
+	test("a switch asks the target session to make this scope current, once", () => {
+		assert.equal(consumeFocus(file, "A"), false, "nothing marked yet");
+		markFocus(file, "A");
+		assert.equal(consumeFocus(file, "A"), true);
+		assert.equal(consumeFocus(file, "A"), false, "consumed");
+		// The mark is per session: another session is not affected.
+		markFocus(file, "A");
+		assert.equal(consumeFocus(file, "B"), false);
+	});
+
+	test("a file written before focus existed reads as having none", () => {
+		mkdirSync(join(dir, "agent", "workflow"), { recursive: true });
+		writeFileSync(file, JSON.stringify({ version: 3, iteration: null, lastIterationId: 2, closed: {} }));
+		assert.deepEqual(readRecordFile(file).focus, {});
+		assert.equal(consumeFocus(file, "A"), false);
 	});
 });

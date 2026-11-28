@@ -12,6 +12,8 @@
  * that can drift apart.
  */
 
+import { type Scope, DEFAULT_SCOPE, scopeMarker } from "./scope.ts";
+
 export const STATES = ["IDLE", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"] as const;
 export type State = (typeof STATES)[number];
 
@@ -84,8 +86,9 @@ interface StateDef {
 
 export const ADVANCE_TOOL = "workflow_advance";
 
-const HANDOVER_S8 =
-	"Workflow moved to S8 (IMPROVING). Scope the improvement with the human before editing.";
+const HANDOVER_SWITCH_TO_S1 = (scope: Scope): string =>
+	`Switched to the ${scope} scope and started S1 (ALIGNING). Ask what should change there; nothing is written until the human approves a spec.`;
+
 const STATE_TABLE: Record<State, StateDef> = {
 	IDLE: {
 		iteration: "none",
@@ -201,14 +204,15 @@ const STATE_TABLE: Record<State, StateDef> = {
 		abort: false,
 	},
 	S8: {
-		word: "IMPROVE",
-		color: "success",
-		iteration: "optional",
+		word: "REPAIR",
+		// S8 is repair mode only: no `proceed`, no `advance`, and it can hold no iteration —
+		// repair leaves the recorded state untouched, so a record naming S8 is impossible.
+		iteration: "none",
+		color: "error",
 		quickPass: false,
 		blockable: false,
 		policy: { edit: "workflow", shell: "free", advance: false },
 		chat: "chat",
-		proceed: { kind: "move", to: "IDLE" },
 		abort: false,
 	},
 };
@@ -362,12 +366,32 @@ export function chatEffect(state: State): ChatEffect {
  * inside a turn, and a second one would duplicate the work.
  */
 export function handoverFor(from: State, to: State): string | null {
-	if (to === "S8") return from === "S8" ? null : HANDOVER_S8;
 	const def = STATE_TABLE[from];
 	if (def.proceed && def.proceed.kind !== "selector" && def.proceed.to === to) {
 		return def.proceed.handover ?? null;
 	}
 	return null;
+}
+
+/**
+ * A scope switch never moves the state machine, so it has no edge to hand over: the
+ * agent was simply not in this scope, and in `S2`–`S4` nothing is running in it. One
+ * message gives it the turn back and says the work on disk is unchanged. States
+ * where the agent does not act get nothing.
+ */
+export function switchHandover(scope: Scope, state: State): string | null {
+	switch (state) {
+		case "S1":
+			return HANDOVER_SWITCH_TO_S1(scope);
+		case "S2":
+			return `Switched to the ${scope} scope, still in S2 (SPEC). The spec on disk is unchanged; continue it, or report where you stopped.`;
+		case "S3":
+			return `Switched to the ${scope} scope, still in S3 (PLAN). The plan on disk is unchanged; continue it, or report where you stopped.`;
+		case "S4":
+			return `Switched to the ${scope} scope, still in S4 (IMPLEMENT). The work on disk is unchanged; continue it, or report where you stopped.`;
+		default:
+			return null;
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -484,6 +508,12 @@ export function policy(state: State): Policy {
 
 export const EDIT_TOOLS: readonly string[] = ["edit", "write"];
 export const SHELL_TOOLS: readonly string[] = ["bash"];
+/**
+ * pi's read-only discovery tools. They cannot write, so they are never a permission: a
+ * state that may read may also look around. They stand in for the shell exactly where it
+ * is gated away — with `bash` present they are redundant, which is why pi leaves them off.
+ */
+export const READ_TOOLS: readonly string[] = ["grep", "find", "ls"];
 export const GATED_SHELL_TOOL = "bash_approved";
 export const STATE_TOOL = "workflow_state";
 
@@ -492,14 +522,28 @@ export const STATE_TOOL = "workflow_state";
 // ---------------------------------------------------------------------------
 
 /**
- * One word next to the state number, so the badge is readable without knowing
- * the numbering. `S8` is the only state whose word depends on something other
- * than the state itself: repair mode is `(REPAIR)`, otherwise `(IMPROVE)`.
+ * One word next to the state number, so the badge is readable without knowing the
+ * numbering. `S8` is always `(REPAIR)`: it has no other meaning. The workflow scope
+ * adds its own word, because the marker's job is to stop you editing the wrong tree;
+ * the project scope is unmarked.
+ *
+ * `quickPass` marks a session that holds no iteration record: a pass with no plan and
+ * no approved spec behind it. Only the states where such a pass can be live
+ * (`S4`–`S6`) show the marker — elsewhere having no iteration is the normal state of
+ * affairs and the marker would be noise.
  */
-export function label(state: State, opts: { repair: boolean }): string {
+export function label(
+	state: State,
+	opts: { repair: boolean; quickPass?: boolean; scope?: Scope },
+): string {
 	if (opts.repair) return `${REPAIR_STATE} (REPAIR)`;
+	const parts: string[] = [];
 	const word = STATE_TABLE[state].word;
-	return word ? `${state} (${word})` : state;
+	if (word) parts.push(word);
+	const marker = scopeMarker(opts.scope ?? DEFAULT_SCOPE);
+	if (marker) parts.push(marker);
+	if (opts.quickPass === true && STATE_TABLE[state].quickPass) parts.push("NO ITERATION");
+	return parts.length > 0 ? `${state} (${parts.join(" · ")})` : state;
 }
 
 export function labelColor(state: State, opts: { blocked: boolean; repair: boolean }): LabelColor {
@@ -515,10 +559,17 @@ export interface PromptContext {
 	/** Set when another session owns the open iteration and `state` is blockable. */
 	blockedBy: { state: State; sessionId: string } | null;
 	repair: boolean;
+	/** The scope this prompt is about; `null` only in repair mode, which has none. */
+	scope: Scope | null;
+	/** The scope's root directory, for the copy. */
+	scopeRoot: string;
 	/** Directory holding the specs, with a trailing slash. */
 	specsDir: string;
 	planFile: string;
+	/** Where the plugin itself lives — repair and `S8` are always about it. */
 	workflowDir: string;
+	/** The other scope, so the agent knows a second track exists and is frozen. */
+	otherScope: { scope: Scope; state: State; iteration: number | null } | null;
 	/** Id of the open iteration, or null during a quick pass and outside iterations. */
 	iteration: number | null;
 }
@@ -575,7 +626,7 @@ function copy(state: State, ctx: PromptContext): StateCopy {
 		case "S4":
 			return {
 				purpose: "Do exactly the planned work and prove it.",
-				may: "Edit the files the plan names, run commands and tests freely.",
+				may: `Edit the files the plan names under ${ctx.scopeRoot}, run commands and tests freely.`,
 				mustNot: "Change the spec, add anything the plan does not contain, skip verification.",
 				guidelines: [
 					`Follow the plan. If you cannot, call ${ADVANCE_TOOL}({ state: "S3" }) instead of improvising: you go back to planning yourself and the iteration stays with this session. Without an iteration — a pass started at S5 from IDLE — there is no plan and no approved spec, so that target is refused there: say the change needs a full iteration and stop.`,
@@ -613,12 +664,12 @@ function copy(state: State, ctx: PromptContext): StateCopy {
 			};
 		case "S8":
 			return {
-				purpose: "Improve the workflow itself.",
+				purpose: "Repair the workflow itself — repair mode only.",
 				may: `Edit anything under ${ctx.workflowDir}, run any command.`,
-				mustNot: "Touch the project outside the workflow directory.",
+				mustNot: "Touch anything else, or expect a normal workflow here.",
 				guidelines: [
-					"Scope the improvement with the human first, then implement it.",
-					"Keep the change as small as the problem.",
+					"Find the bug, fix it, and say what you changed; the human restarts pi for the fix to take effect.",
+					"Nothing moves the state from here: every command and workflow_advance is rejected.",
 				],
 			};
 	}
@@ -629,8 +680,8 @@ export function statePrompt(state: State, ctx: PromptContext): string {
 		return [
 			"## Workflow: REPAIR MODE",
 			"",
-			"The workflow iteration record and the sessions disagree, which is a plugin bug.",
-			"Every session is forced to S8 and all state commands are rejected.",
+			"The workflow is in repair mode: an inconsistency the plugin cannot explain, or a manual repair request.",
+			"This session is locked to S8 and every state command is rejected.",
 			"",
 			"Do only this: find and fix the bug in the workflow plugin.",
 			"The human must restart pi for the fix to take effect.",
@@ -642,14 +693,24 @@ export function statePrompt(state: State, ctx: PromptContext): string {
 	}
 
 	const c = copy(state, ctx);
+	const scopeName = ctx.scope === null ? "" : ` · scope ${ctx.scope}`;
 	const lines = [
-		`## Workflow state: ${state}${ctx.iteration !== null ? ` · iteration ${ctx.iteration}` : ""}${ctx.blockedBy ? " (blocked)" : ""}`,
+		`## Workflow state: ${state}${ctx.iteration !== null ? ` · iteration ${ctx.iteration}` : ""}${scopeName}${ctx.blockedBy ? " (blocked)" : ""}`,
 		"",
-		c.purpose,
-		"",
-		`- May: ${c.may}`,
-		`- Must not: ${c.mustNot}`,
 	];
+
+	if (ctx.scope !== null) {
+		const other = ctx.otherScope;
+		lines.push(
+			`- Scope: ${ctx.scope} (root ${ctx.scopeRoot}). ` +
+				(other
+					? `The other scope is ${other.scope}, in ${other.state}${other.iteration !== null ? ` · iteration ${other.iteration}` : ""}; it is frozen until you switch back.`
+					: ""),
+			"",
+		);
+	}
+
+	lines.push(c.purpose, "", `- May: ${c.may}`, `- Must not: ${c.mustNot}`);
 
 	if (ctx.blockedBy) {
 		lines.push(
@@ -674,7 +735,7 @@ export function statePrompt(state: State, ctx: PromptContext): string {
 	const valid = validCommands(state, { iterationOpen: ctx.iteration !== null });
 	if (valid !== "no commands") lines.push(`- Commands the human may use: ${valid}.`);
 	lines.push(
-		"- If the workflow blocks legitimate work, say so and name the way out: /workflow improve (S8) or /workflow disable.",
+		"- If the workflow blocks legitimate work, say so and name the way out: /workflow improve (the workflow scope) or /workflow disable.",
 	);
 	lines.push(`- ${STATE_TOOL} reports this state fresh; call it if anything looks inconsistent.`);
 

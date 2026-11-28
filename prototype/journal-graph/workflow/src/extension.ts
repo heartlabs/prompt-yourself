@@ -32,7 +32,9 @@ import { Type } from "typebox";
 import {
 	recordConflict,
 	consumeClosed,
+	consumeFocus,
 	markClosed,
+	markFocus,
 	readIterationRecord,
 	readRecordFile,
 	clearIterationRecord,
@@ -43,15 +45,24 @@ import {
 import { recordPathFor, tracePathFor } from "./iteration-record.ts";
 import { WorkflowEditor } from "./editor.ts";
 import {
-	ARCHIVE_DIR,
-	PLAN_FILE,
-	TEMPLATE_FILE,
 	markPlan,
 	nextIterationId,
 	planFileIterationId,
 	startIteration,
 } from "./artifacts.ts";
 import { silenceForeignContextWarnings } from "./quiet.ts";
+import {
+	DEFAULT_SCOPE,
+	SCOPES,
+	archiveDirOf,
+	editableInScope,
+	isScope,
+	planFileOf,
+	rootOf,
+	specsDirOf,
+	templateFileOf,
+	type Scope,
+} from "./scope.ts";
 import {
 	ADVANCE_TOOL,
 	advanceToolDocs,
@@ -60,6 +71,7 @@ import {
 	GATED_SHELL_TOOL,
 	ITERATION_STATES,
 	QUICK_PASS_STATES,
+	READ_TOOLS,
 	REPAIR_STATE,
 	SHELL_TOOLS,
 	STATE_TOOL,
@@ -76,12 +88,14 @@ import {
 	resolveAdvance,
 	shortId,
 	statePrompt,
+	switchHandover,
 	type State,
 } from "./machine.ts";
 
-const SPECS_DIR = "specs";
 const WORKFLOW_DIR = "workflow";
 const STATE_ENTRY = "workflow-state";
+/** The user's tool set before this plugin first governed the session. */
+const BASELINE_ENTRY = "workflow-tools";
 /** A state change the agent was not present for, delivered as a custom message. */
 const CHANGE_ENTRY = "workflow-state-change";
 const STATUS_KEY = "workflow";
@@ -99,15 +113,20 @@ const CLOSED_NOTICE =
  */
 const POWERSHELL_TOOL = "powershell";
 /** Tools the plugin adds; they are never part of the user's configuration. */
-const PLUGIN_TOOLS: readonly string[] = [GATED_SHELL_TOOL, ADVANCE_TOOL, STATE_TOOL];
+const INVENTED_TOOLS: readonly string[] = [GATED_SHELL_TOOL, ADVANCE_TOOL, STATE_TOOL];
+/**
+ * Everything the plugin decides about, invented or borrowed. The read-only trio can be the
+ * human's own, so it is stripped from the live set (it must not leak from a state that lent
+ * it into one that does not), but its presence proves nothing about who is governing.
+ */
+const PLUGIN_TOOLS: readonly string[] = [...READ_TOOLS, ...INVENTED_TOOLS];
 /** Tools the plugin decides about; everything else stays exactly as configured. */
 const MANAGED_TOOLS: readonly string[] = [
 	...EDIT_TOOLS,
+	...READ_TOOLS,
 	...SHELL_TOOLS,
 	POWERSHELL_TOOL,
-	GATED_SHELL_TOOL,
-	ADVANCE_TOOL,
-	STATE_TOOL,
+	...INVENTED_TOOLS,
 ];
 
 type SwitchCapableContext = ExtensionContext & {
@@ -119,18 +138,22 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	// unreadable parent AGENTS.md never reaches the live TUI.
 	silenceForeignContextWarnings(process.cwd());
 
-	let state: State = "IDLE";
+	/** One state per scope; `current` says which scope this session is acting in. */
+	const states: Record<Scope, State> = { project: "IDLE", workflow: "IDLE" };
+	let current: Scope = DEFAULT_SCOPE;
 	/** Memory-only: cleared by restarting pi. */
 	let repair = false;
 	/** Why repair mode was entered, for the notices that follow. */
 	let repairCause: string | null = null;
 	/** Kill switch: `/workflow disable`. Never persisted, so a restart re-enables it. */
 	let enabled = true;
-	let blockedBy: IterationRecord | null = null;
+	const blockedBy: Record<Scope, IterationRecord | null> = { project: null, workflow: null };
+	/** No iteration record of our own: the pass we are in is a quick pass, and the badge says so. */
+	const quickPass: Record<Scope, boolean> = { project: false, workflow: false };
 	/** Memory-only: this session owned an iteration since it started, so its loss can be named. */
-	let heldIteration = false;
-	let lostIterationNoticed = false;
-	/** Tool set the user configured, captured before we start editing it. */
+	const heldIteration: Record<Scope, boolean> = { project: false, workflow: false };
+	const lostIterationNoticed: Record<Scope, boolean> = { project: false, workflow: false };
+	/** The user's tool set, captured the first time this session was seen and persisted. */
 	let baseTools: string[] = [];
 	/** The live TUI, so a state change can repaint the badge on the editor border. */
 	let editorTui: { requestRender(): void } | null = null;
@@ -141,13 +164,18 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	// helpers
 	// ------------------------------------------------------------------
 
-	function recordPath(ctx: ExtensionContext): string {
-		return recordPathFor(ctx.sessionManager.getSessionDir());
+	/** The state of the current scope. Every scope keeps its own. */
+	function state(): State {
+		return states[current];
+	}
+
+	function recordPath(ctx: ExtensionContext, scope: Scope): string {
+		return recordPathFor(ctx.sessionManager.getSessionDir(), scope);
 	}
 
 	/**
-	 * One line per model request: the state, the prompt section, the tools we asked
-	 * for and whether we patched the request. It never reaches the model — it is a
+	 * One line per model request: the state, the scope, the prompt section, the tools we
+	 * asked for and whether we patched the request. It never reaches the model — it is a
 	 * log for working out afterwards which requests lost the provider's cache.
 	 */
 	function traceRequest(ctx: ExtensionContext, section: string, patched: boolean, messages: number): void {
@@ -156,7 +184,8 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			mkdirSync(dirname(file), { recursive: true });
 			const line = {
 				at: Date.now(),
-				state,
+				state: state(),
+				scope: current,
 				repair,
 				patched,
 				messages,
@@ -174,33 +203,57 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		return ctx.sessionManager.getSessionFile() ?? "";
 	}
 
-	function persist(ctx: ExtensionContext): void {
-		pi.appendEntry(STATE_ENTRY, { state, at: new Date().toISOString() });
+	/**
+	 * Record one scope's state. `current` rides along on every entry, including one
+	 * written for the other scope, so restoring never mistakes "the last state written"
+	 * for "the scope that was current".
+	 */
+	function persist(ctx: ExtensionContext, scope: Scope = current): void {
+		pi.appendEntry(STATE_ENTRY, {
+			scope,
+			state: states[scope],
+			current,
+			at: new Date().toISOString(),
+		});
 	}
 
 	function promptContext(ctx: ExtensionContext) {
-		const record = enabled ? readIterationRecord(recordPath(ctx)) : null;
+		const record = enabled ? readIterationRecord(recordPath(ctx, current)) : null;
 		const mine = record && record.sessionId === ctx.sessionManager.getSessionId() ? record : null;
+		const other = SCOPES.find((scope) => scope !== current);
+		let otherScope: { scope: Scope; state: State; iteration: number | null } | null = null;
+		if (other) {
+			const otherRecord = enabled ? readIterationRecord(recordPath(ctx, other)) : null;
+			otherScope = {
+				scope: other,
+				state: states[other],
+				iteration: otherRecord && otherRecord.sessionId === ctx.sessionManager.getSessionId()
+					? otherRecord.iterationId
+					: null,
+			};
+		}
+		const blocked = blockedBy[current];
 		return {
-			blockedBy: blockedBy
-				? { state: blockedBy.state, sessionId: blockedBy.sessionId }
-				: null,
+			blockedBy: blocked ? { state: blocked.state, sessionId: blocked.sessionId } : null,
 			repair,
-			specsDir: `${resolvePath(ctx.cwd, SPECS_DIR)}/`,
-			planFile: PLAN_FILE,
+			scope: repair ? null : current,
+			scopeRoot: rootOf(ctx.cwd, current),
+			specsDir: `${specsDirOf(ctx.cwd, current)}/`,
+			planFile: planFileOf(ctx.cwd, current),
 			workflowDir: `${resolvePath(ctx.cwd, WORKFLOW_DIR)}/`,
+			otherScope: repair ? null : otherScope,
 			iteration: mine ? mine.iterationId : null,
 		};
 	}
 
-	/** Absolute path of the governed `PLAN.md`. */
-	function planPath(ctx: ExtensionContext): string {
-		return resolvePath(ctx.cwd, PLAN_FILE);
+	/** Absolute path of a scope's `PLAN.md`. */
+	function planPath(ctx: ExtensionContext, scope: Scope): string {
+		return planFileOf(ctx.cwd, scope);
 	}
 
-	/** Absolute path of the empty-plan template the plugin writes from. */
+	/** Absolute path of the empty-plan template the plugin writes from (unscoped). */
 	function templatePath(ctx: ExtensionContext): string {
-		return resolvePath(ctx.cwd, TEMPLATE_FILE);
+		return templateFileOf(ctx.cwd);
 	}
 
 	/**
@@ -214,8 +267,8 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 
 	function badgeSource() {
 		return {
-			text: () => (enabled ? label(state, { repair }) : ""),
-			color: () => labelColor(state, { blocked: Boolean(blockedBy), repair }),
+			text: () => (enabled ? label(state(), { repair, quickPass: quickPass[current], scope: current }) : ""),
+			color: () => labelColor(state(), { blocked: Boolean(blockedBy[current]), repair }),
 			visible: () => enabled,
 		};
 	}
@@ -246,35 +299,52 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	}
 
 	/**
-	 * Recompute who is blocking us. Called on entry, on transitions and before
-	 * every run, so the label and the prompt never disagree with the file.
+	 * Recompute who is blocking this session in one scope. Called on entry, on
+	 * transitions and before every run, so the label and the prompt never disagree with
+	 * the file. The state it tests is that scope's own.
 	 */
-	function refreshBlocked(ctx: ExtensionContext): void {
+	function refreshBlocked(ctx: ExtensionContext, scope: Scope = current): void {
 		if (repair) {
-			blockedBy = null;
+			blockedBy[scope] = null;
+			quickPass[scope] = false;
 			return;
 		}
 		const me = ctx.sessionManager.getSessionId();
-		const record = readIterationRecord(recordPath(ctx));
-		blockedBy =
-			record && record.sessionId !== me && BLOCKABLE_STATES.includes(state) ? record : null;
+		const record = readIterationRecord(recordPath(ctx, scope));
+		const mine = record !== null && record.sessionId === me;
+		// No record of ours means no iteration of ours — a quick pass, even when another
+		// session holds the iteration (a quick pass runs beside one by design).
+		quickPass[scope] = !mine;
+		blockedBy[scope] = record && !mine && BLOCKABLE_STATES.includes(states[scope]) ? record : null;
+	}
+
+	function refreshAllBlocked(ctx: ExtensionContext): void {
+		for (const scope of SCOPES) refreshBlocked(ctx, scope);
 	}
 
 	function syncTools(ctx: ExtensionContext): void {
-		const effective = repair ? REPAIR_STATE : state;
+		const effective = repair ? REPAIR_STATE : state();
 		const p = policy(effective);
 		// Start from the user's configuration and from whatever is active now, so tools
 		// that appeared after session_start (an MCP server, `/tools`) survive a transition.
 		const next = new Set([...baseTools, ...configuredTools()]);
 		for (const tool of MANAGED_TOOLS) next.delete(tool);
 
+		// Repair mode is the failsafe: it must work precisely when the tool set is what broke,
+		// so it does not ask the baseline whether editing and the shell exist. A normal state
+		// still never invents a tool the user's configuration does not have.
 		if (p.edit !== "none") {
-			for (const tool of EDIT_TOOLS) if (baseTools.includes(tool)) next.add(tool);
+			for (const tool of EDIT_TOOLS) if (repair || baseTools.includes(tool)) next.add(tool);
 		}
 		if (p.shell === "free") {
-			for (const tool of SHELL_TOOLS) if (baseTools.includes(tool)) next.add(tool);
+			for (const tool of SHELL_TOOLS) if (repair || baseTools.includes(tool)) next.add(tool);
+			// The shell covers searching; keep the read-only trio only if it was configured.
+			for (const tool of READ_TOOLS) if (baseTools.includes(tool)) next.add(tool);
 		} else {
 			next.add(GATED_SHELL_TOOL);
+			// Reading is allowed here, so searching is too: without these, every `ls` or `rg`
+			// would be one approval dialog, and `read` alone cannot find anything.
+			for (const tool of READ_TOOLS) next.add(tool);
 		}
 		if (p.advance) next.add(ADVANCE_TOOL);
 		// Always available: it is how the agent checks itself when anything looks off.
@@ -284,7 +354,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	}
 
 	/**
-	 * Everything active now, minus the tools the plugin adds on its own. Only the active
+	 * Everything active now, minus the tools the plugin decides about. Only the active
 	 * set: `getAllTools()` also lists registered definitions that are inactive by default
 	 * (`powershell`, `codemode`, `tool_search`, …), and switching those on would override
 	 * the human's tool configuration. A tool that appears later — an MCP server, `/tools` —
@@ -292,6 +362,42 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	 */
 	function configuredTools(): string[] {
 		return [...new Set(pi.getActiveTools())].filter((tool) => !PLUGIN_TOOLS.includes(tool));
+	}
+
+	/**
+	 * The baseline the plugin may never adopt from the live set after it has governed once:
+	 * a reload or restart restores the set the plugin itself left behind, so capturing that
+	 * would permanently lose `edit`/`write`/`bash`. Captured before anything is governed,
+	 * written to the session record and reused on every later start. A session already
+	 * governed on first sighting has no pre-governance set to recover, so it records
+	 * nothing (see below) instead of enshrining the degraded set.
+	 */
+	function toolBaseline(ctx: ExtensionContext): string[] {
+		const entries = ctx.sessionManager.getEntries();
+		for (let index = entries.length - 1; index >= 0; index -= 1) {
+			const entry = entries[index];
+			if (!entry || entry.type !== "custom" || entry.customType !== BASELINE_ENTRY) continue;
+			const tools = (entry as { data?: { tools?: unknown } }).data?.tools;
+			if (!Array.isArray(tools)) continue;
+			return [...new Set(tools.filter((tool): tool is string => typeof tool === "string"))].filter(
+				(tool) => !INVENTED_TOOLS.includes(tool),
+			);
+		}
+		// Strip what the plugin invented, but keep a read-only tool the human configured: pi
+		// leaves `grep`, `find` and `ls` off by default, so one being active says nothing
+		// about who put it there.
+		const captured = [...new Set(pi.getActiveTools())].filter((tool) => !INVENTED_TOOLS.includes(tool));
+		// A session first seen while the plugin already governs it has no pre-governance set to
+		// recover — for example one created before this baseline existed, or one resumed after
+		// a repair session lent it tools. A tool only this plugin can have is the proof, and the
+		// live set then says nothing about the human's: the baseline is *unknown*, not the
+		// governed set. Unknown withholds tools and never grants them, so nothing the plugin
+		// lends itself can become the human's. A later start, after they restored their tools,
+		// captures the real set. (The entry is not written either: a repair session's loan must
+		// not be recorded.)
+		if (pi.getActiveTools().some((tool) => INVENTED_TOOLS.includes(tool))) return [];
+		pi.appendEntry(BASELINE_ENTRY, { tools: captured });
+		return captured;
 	}
 
 	type TranscriptMessage = ContextWithSystemEvent["messages"][number];
@@ -349,38 +455,43 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		return { messages: [...kept, patch] };
 	}
 
-	function applyState(ctx: ExtensionContext, next: State, options?: { persist?: boolean }): void {
-		const previous = state;
-		state = next;
+	function applyState(ctx: ExtensionContext, next: State, options?: { persist?: boolean; scope?: Scope }): void {
+		const scope = options?.scope ?? current;
+		states[scope] = next;
 
-		if (options?.persist !== false) persist(ctx);
+		if (options?.persist !== false) persist(ctx, scope);
 
 		// The iteration record exists only while an iteration is open, so it is cleared only where an iteration ends.
-		// Every other move inside S1–S6 and S8 keeps it and records the new state.
-		const record = readIterationRecord(recordPath(ctx));
+		// Every other move inside S1–S6 keeps it and records the new state.
+		const record = readIterationRecord(recordPath(ctx, scope));
 		const mine = record !== null && record.sessionId === ctx.sessionManager.getSessionId();
 
-		// Reaching S7 is how a completed iteration ends: one status line, then the
+		// Reaching S7 is how a completed iteration ends: one status line, then
 		// the iteration record goes. The plan itself stays until the next iteration archives it — and
 		// only the plan of this iteration is marked, never one a quick pass left over.
-		if (next === "S7") markPlan(planPath(ctx), templatePath(ctx), "completed", mine ? record.iterationId : null);
+		if (next === "S7") {
+			markPlan(planPath(ctx, scope), templatePath(ctx), "completed", mine ? record.iterationId : null);
+		}
 
 		if (mine) {
-			if (endsIteration(next)) clearIterationRecord(recordPath(ctx), ctx.sessionManager.getSessionId());
-			else updateIterationRecord(recordPath(ctx), ctx.sessionManager.getSessionId(), next);
+			if (endsIteration(next)) clearIterationRecord(recordPath(ctx, scope), ctx.sessionManager.getSessionId());
+			else updateIterationRecord(recordPath(ctx, scope), ctx.sessionManager.getSessionId(), next);
 		}
 		// An iteration record can only be lost while an iteration is open; either way, an ending means
 		// there is nothing left to miss.
 		if (endsIteration(next)) {
-			heldIteration = false;
-			lostIterationNoticed = false;
+			heldIteration[scope] = false;
+			lostIterationNoticed[scope] = false;
 		}
 
-		refreshBlocked(ctx);
+		refreshBlocked(ctx, scope);
+		// A scope that is not current changes nothing the human sees right now; its badge
+		// and prompt are rebuilt when it becomes current again.
+		if (scope !== current) return;
 		syncTools(ctx);
 		syncLabel(ctx);
 
-		if (state === "S7") void openSelector(ctx);
+		if (state() === "S7") void openSelector(ctx);
 	}
 
 	function enterRepair(ctx: ExtensionContext, cause?: string): void {
@@ -388,12 +499,15 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			repair = true;
 			if (cause) repairCause = cause;
 			ctx.ui.notify(
-				`Workflow repair mode: ${repairCause ?? "the iteration record and the sessions disagree"}. Every session is locked to S8 (REPAIR). Fix the plugin, then restart pi. If it comes back, delete ${recordPath(ctx)} or run /workflow disable.`,
+				`Workflow repair mode: ${repairCause ?? "the iteration record and the sessions disagree"}. This session is locked to S8 (REPAIR). Fix the plugin, then restart pi. If it comes back, delete ${recordPath(ctx, current)} or run /workflow disable.`,
 				"error",
 			);
 		}
-		state = REPAIR_STATE;
-		refreshBlocked(ctx);
+		repair = true;
+		for (const scope of SCOPES) {
+			blockedBy[scope] = null;
+			quickPass[scope] = false;
+		}
 		syncTools(ctx);
 		syncLabel(ctx);
 	}
@@ -404,54 +518,69 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	 * writing under an iteration record it lost, and the record check would then send it to
 	 * REPAIR instead of the IDLE the spec promises. So check it wherever the plugin
 	 * is about to act on the state, and in `tool_call` before a tool runs.
+	 *
+	 * `closed` lives in the scope's own record file, so a close in one scope resets only
+	 * that scope here; the other keeps running.
 	 */
 	function syncClosed(ctx: ExtensionContext): void {
 		if (!enabled) return;
-		if (!consumeClosed(recordPath(ctx), ctx.sessionManager.getSessionId())) return;
-		applyState(ctx, "IDLE");
-		ctx.ui.notify(CLOSED_NOTICE, "warning");
+		for (const scope of SCOPES) {
+			if (!consumeClosed(recordPath(ctx, scope), ctx.sessionManager.getSessionId())) continue;
+			applyState(ctx, "IDLE", { scope });
+			ctx.ui.notify(`${CLOSED_NOTICE} (${scope} scope)`, "warning");
+		}
 	}
 
 	/**
-	 * Detect what the plugin cannot explain, at any point: a record that contradicts this
-	 * session (repair), an iteration that is certain in `S2`/`S3` but has no record
-	 * (re-create), or a record this session held and lost where nothing on disk proves it
-	 * (say so once).
+	 * Detect what the plugin cannot explain, at any point and per scope: a record that
+	 * contradicts this session (repair), an iteration that is certain in `S2`/`S3` but has
+	 * no record (re-create), or a record this session held and lost where nothing on disk
+	 * proves it (say so once).
 	 */
 	function checkConsistency(ctx: ExtensionContext): void {
 		if (!enabled || repair) return;
 		syncClosed(ctx);
+		for (const scope of SCOPES) {
+			checkScopeConsistency(ctx, scope);
+			if (repair) return;
+		}
+	}
+
+	function checkScopeConsistency(ctx: ExtensionContext, scope: Scope): void {
 		const me = ctx.sessionManager.getSessionId();
-		const record = readIterationRecord(recordPath(ctx));
+		const record = readIterationRecord(recordPath(ctx, scope));
 
 		if (record && record.sessionId === me) {
-			heldIteration = true;
-			lostIterationNoticed = false;
+			heldIteration[scope] = true;
+			lostIterationNoticed[scope] = false;
 		}
-		if (recordConflict(record, me, state)) {
-			enterRepair(ctx);
+		if (recordConflict(record, me, states[scope])) {
+			enterRepair(ctx, `${scope} scope: the iteration record and the session disagree`);
 			return;
 		}
 		if (record) return;
 
-		if (ITERATION_STATES.includes(state)) {
-			recreateIterationRecord(ctx);
+		if (ITERATION_STATES.includes(states[scope])) {
+			recreateIterationRecord(ctx, scope);
 			return;
 		}
-		// A record may be held in `S1`, `S4`–`S6` and `S8` without the state proving it —
-		// `S2`/`S3` re-create it instead — so a loss there is real but invisible on disk and
-		// is named once. `QUICK_PASS_STATES` is deliberately not the test here: it also
-		// decides whether `/proceed n` has a quick pass to abandon, and `S1` has none.
-		if (heldIteration && !lostIterationNoticed && canOwnIteration(state) && !ITERATION_STATES.includes(state)) {
-			lostIterationNoticed = true;
+		// A record may be held in `S1`, `S4`–`S6` without the state proving it — `S2`/`S3`
+		// re-create it instead — so a loss there is real but invisible on disk and is named
+		// once. `QUICK_PASS_STATES` is deliberately not the test here: it also decides
+		// whether `/proceed n` has a quick pass to abandon, and `S1` has none.
+		if (
+			heldIteration[scope] &&
+			!lostIterationNoticed[scope] &&
+			canOwnIteration(states[scope]) &&
+			!ITERATION_STATES.includes(states[scope])
+		) {
+			lostIterationNoticed[scope] = true;
 			const tail =
-				state === "S1"
+				states[scope] === "S1"
 					? "The next /proceed starts a new iteration; the plan on disk stays unmarked until that one archives it."
-					: state === "S8"
-						? "Leaving S8 for IDLE ends the iteration here, with nothing left to release; the plan on disk stays unmarked until the next iteration archives it."
-						: "It continues as a quick pass: S3 is no longer reachable and its plan will not be marked. The next iteration archives it, unmarked.";
+					: "It continues as a quick pass: S3 is no longer reachable and its plan will not be marked. The next iteration archives it, unmarked.";
 			ctx.ui.notify(
-				`The workflow iteration record is gone, so this session is no longer inside an iteration. ${tail}`,
+				`The workflow iteration record of the ${scope} scope is gone, so this session is no longer inside an iteration there. ${tail}`,
 				"warning",
 			);
 		}
@@ -462,21 +591,24 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	 * the plan on disk; only a planless `S2`/`S3` allocates a fresh one. Nothing on
 	 * disk moves: a plan that is already there belongs to this session.
 	 */
-	function recreateIterationRecord(ctx: ExtensionContext): void {
-		const path = recordPath(ctx);
-		const planId = planFileIterationId(planPath(ctx));
+	function recreateIterationRecord(ctx: ExtensionContext, scope: Scope = current): void {
+		const path = recordPath(ctx, scope);
+		const planId = planFileIterationId(planPath(ctx, scope));
 		const next =
 			planId ??
-			nextIterationId(
-				resolvePath(ctx.cwd, ARCHIVE_DIR),
-				readRecordFile(path).lastIterationId,
-			);
-		const attempt = takeIterationRecord(path, ctx.sessionManager.getSessionId(), sessionPath(ctx), state, next);
+			nextIterationId(archiveDirOf(ctx.cwd, scope), readRecordFile(path).lastIterationId);
+		const attempt = takeIterationRecord(
+			path,
+			ctx.sessionManager.getSessionId(),
+			sessionPath(ctx),
+			states[scope],
+			next,
+		);
 		if (!attempt.ok) {
 			enterRepair(ctx, "the iteration record could not be re-created");
 			return;
 		}
-		heldIteration = true;
+		heldIteration[scope] = true;
 	}
 
 	/** Move that may start an iteration. Returns false when another session owns the iteration. */
@@ -487,24 +619,24 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			// trip arrives here too and only refreshes the state, because the iteration
 			// is already ours.
 			const attempt = startIteration({
-				recordFile: recordPath(ctx),
-				planFile: planPath(ctx),
+				recordFile: recordPath(ctx, current),
+				planFile: planPath(ctx, current),
 				templateFile: templatePath(ctx),
-				archiveDir: resolvePath(ctx.cwd, ARCHIVE_DIR),
+				archiveDir: archiveDirOf(ctx.cwd, current),
 				sessionId: ctx.sessionManager.getSessionId(),
 				sessionPath: sessionPath(ctx),
 				state: to,
 			});
 			if (!attempt.ok) {
 				if (attempt.reason === "held") {
-					refreshBlocked(ctx);
+					refreshBlocked(ctx, current);
 					syncLabel(ctx);
 					await reportBlocked(ctx, attempt.holder, to);
 					return false;
 				}
 				enterRepair(
 					ctx,
-					`${attempt.message} (${attempt.path}), so the iteration could not start`,
+					`${attempt.message} (${attempt.path}), so the iteration could not start in the ${current} scope`,
 				);
 				return false;
 			}
@@ -515,19 +647,19 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	}
 
 	async function reportBlocked(ctx: ExtensionContext, holder: IterationRecord, to: State): Promise<void> {
-		const who = `session ${shortId(holder.sessionId)} (${holder.state}, iteration ${holder.iterationId})`;
+		const who = `session ${shortId(holder.sessionId)} (${holder.state}, iteration ${holder.iterationId}) in the ${current} scope`;
 
 		if (holder.state === "S6" && ctx.hasUI) {
 			const choice = await ctx.ui.select(
-				`Another session is in S6 and holds the workflow: ${who}.\nApproving would put this session in ${to}.`,
+				`Another session is in S6 and holds the ${current} scope: ${who}.\nApproving would put this session in ${to}.`,
 				["Switch to it", "Close it and continue"],
 			);
 			if (choice === "Switch to it") {
-				await switchToSession(ctx, holder);
+				await switchToHolder(ctx, holder);
 				return;
 			}
 			if (choice === "Close it and continue") {
-				markClosed(recordPath(ctx), holder.sessionId);
+				markClosed(recordPath(ctx, current), holder.sessionId);
 				// The iteration ended with that session: entering S2 archives its plan.
 				await guardedMove(ctx, to);
 				return;
@@ -541,23 +673,40 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		);
 	}
 
-	async function switchToSession(ctx: SwitchCapableContext, holder: IterationRecord): Promise<void> {
+	/** Returns whether the switch actually happened, so a focus mark can be undone. */
+	async function switchToSession(ctx: SwitchCapableContext, holder: IterationRecord): Promise<boolean> {
 		if (typeof ctx.switchSession !== "function") {
 			ctx.ui.notify(
 				`Switching needs a session-capable context. Session ${shortId(holder.sessionId)} holds the workflow in ${holder.state}.`,
 				"error",
 			);
-			return;
+			return false;
 		}
 		if (!holder.sessionPath) {
 			ctx.ui.notify(
 				`Session ${shortId(holder.sessionId)} has no session file recorded in the iteration record.`,
 				"error",
 			);
-			return;
+			return false;
 		}
 		const result = await ctx.switchSession(holder.sessionPath);
-		if (result.cancelled) ctx.ui.notify("Switch cancelled.", "info");
+		if (result.cancelled) {
+			ctx.ui.notify("Switch cancelled.", "info");
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Switch to the session holding this scope's iteration, leaving the intent that this
+	 * scope should be current there. The intent cannot touch that session's state, so it
+	 * is written where it will be read — and dropped again if the switch does not happen.
+	 */
+	async function switchToHolder(ctx: SwitchCapableContext, holder: IterationRecord): Promise<void> {
+		const file = recordPath(ctx, current);
+		markFocus(file, holder.sessionId);
+		if (await switchToSession(ctx, holder)) return;
+		consumeFocus(file, holder.sessionId);
 	}
 
 	async function openSelector(ctx: ExtensionContext): Promise<void> {
@@ -574,12 +723,13 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		}
 		ctx.ui.notify("S7: reflect on this iteration — what worked, what should change?", "info");
 		const choice = await ctx.ui.select("S7 Feedback notes — what next?", [
-			"Improve the workflow",
+			"Work on the workflow",
 			"Back to idle",
 		]);
-		if (choice === "Improve the workflow") {
-			applyState(ctx, "S8");
-			await handover(ctx, "S7", "S8");
+		if (choice === "Work on the workflow") {
+			// The same switch as /workflow improve: in the workflow scope's own S7 it is a
+			// noop with a warning, so the selector's content never varies by scope.
+			await switchScope(ctx, "workflow", { start: true });
 		} else if (choice === "Back to idle") applyState(ctx, "IDLE");
 		// Dismissed: stay in S7. /proceed reopens the selector.
 	}
@@ -589,10 +739,9 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	 * agent would leave it idle in the new state — and in S2–S4 the only way to give
 	 * it a turn is a message, which takes the work back to S1. This starts the turn.
 	 */
-	async function handover(ctx: ExtensionContext, from: State, to: State): Promise<void> {
-		const content = handoverFor(from, to);
-		if (!content || !enabled || repair || from === to) return;
-		const message = { customType: CHANGE_ENTRY, content, display: true, details: { from, to } };
+	async function sendTurn(ctx: ExtensionContext, content: string, details: Record<string, unknown>): Promise<void> {
+		if (!enabled || repair) return;
+		const message = { customType: CHANGE_ENTRY, content, display: true, details };
 
 		if (ctx.isIdle()) {
 			pi.sendMessage(message, { triggerTurn: true });
@@ -608,27 +757,89 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		pi.sendMessage(message, { deliverAs: "followUp", triggerTurn: true });
 	}
 
-	function restoreState(ctx: ExtensionContext): State {
-		let restored: State = "IDLE";
-		for (const entry of ctx.sessionManager.getEntries()) {
-			if (entry.type !== "custom" || entry.customType !== STATE_ENTRY) continue;
-			const data = (entry as { data?: { state?: unknown } }).data;
-			if (data && isState(data.state)) restored = data.state;
-		}
-		return restored;
+	async function handover(ctx: ExtensionContext, from: State, to: State): Promise<void> {
+		const content = handoverFor(from, to);
+		if (!content || from === to) return;
+		await sendTurn(ctx, content, { from, to });
 	}
 
 	/**
-	 * Where this session resumes. The iteration record is authoritative for the session
-	 * that owns it; the state persisted in the session record is the fallback for
-	 * everything else, because a quick pass never has one. `session_start` and
-	 * `/workflow enable` resolve the state the same way.
+	 * The state persisted in the session record, per scope, plus the scope that was
+	 * current. The last entry per scope wins; the last entry overall names the current
+	 * scope. An entry without a scope is an older one and belongs to the project scope,
+	 * so an existing session resumes exactly where it was.
 	 */
-	function resolveResumeState(ctx: ExtensionContext): State {
-		const record = readIterationRecord(recordPath(ctx));
+	function restoreStates(ctx: ExtensionContext): { states: Record<Scope, State>; current: Scope } {
+		const restored: Record<Scope, State> = { project: "IDLE", workflow: "IDLE" };
+		let currentScope: Scope = DEFAULT_SCOPE;
+		for (const entry of ctx.sessionManager.getEntries()) {
+			if (entry.type !== "custom" || entry.customType !== STATE_ENTRY) continue;
+			const data = (entry as { data?: { state?: unknown; scope?: unknown; current?: unknown } }).data;
+			if (!data || !isState(data.state)) continue;
+			const scope = isScope(data.scope) ? data.scope : DEFAULT_SCOPE;
+			restored[scope] = data.state;
+			// An entry from before scopes existed has no `current`: its scope is the
+			// project scope, and that is where the session was.
+			currentScope = isScope(data.current) ? data.current : scope;
+		}
+		return { states: restored, current: currentScope };
+	}
+
+	/**
+	 * Where one scope resumes. The iteration record is authoritative for the session that
+	 * owns it; the state persisted in the session record is the fallback for everything
+	 * else, because a quick pass never has one.
+	 */
+	function resolveResumeState(ctx: ExtensionContext, scope: Scope): State {
+		const record = readIterationRecord(recordPath(ctx, scope));
 		const me = ctx.sessionManager.getSessionId();
 		if (record && record.sessionId === me && canOwnIteration(record.state)) return record.state;
-		return restoreState(ctx);
+		return states[scope];
+	}
+
+	/**
+	 * Move the session to the other track. Nothing is written to either scope's
+	 * artifacts: the scope we leave keeps its state and its record, and the one we enter
+	 * resumes its own. A running turn is aborted first — its prompt and permissions were
+	 * built for the scope we are leaving.
+	 *
+	 * `start` is the difference between the two switches: `/workflow improve` and the `S7`
+	 * selector are the intent to work on the workflow, so an `IDLE` target begins aligning;
+	 * `/workflow project` is a return and resumes `IDLE` as it is.
+	 */
+	async function switchScope(
+		ctx: ExtensionContext,
+		to: Scope,
+		options?: { start?: boolean },
+	): Promise<void> {
+		if (repair) {
+			ctx.ui.notify("Repair mode: the scopes are not available here. Fix the plugin and restart pi.", "error");
+			return;
+		}
+		if (to === current) {
+			ctx.ui.notify(`Already in the ${to} scope (${state()}). Nothing to switch to.`, "warning");
+			return;
+		}
+		if (!ctx.isIdle()) ctx.abort();
+
+		const from = current;
+		current = to;
+		// Starting work in an `IDLE` scope is the same as any first message there: it begins
+		// aligning. A return (`/workflow project`) leaves it `IDLE`.
+		if (options?.start === true && states[to] === "IDLE") states[to] = "S1";
+		persist(ctx);
+		refreshBlocked(ctx, to);
+		checkConsistency(ctx);
+		syncTools(ctx);
+		syncLabel(ctx);
+		if (repair) return;
+
+		const content = switchHandover(to, states[to]);
+		if (content) await sendTurn(ctx, content, { from, to, state: states[to] });
+		ctx.ui.notify(
+			`Switched from the ${from} scope to the ${to} scope: ${label(states[to], { repair: false, quickPass: quickPass[to], scope: to })}.`,
+			"info",
+		);
 	}
 
 	// ------------------------------------------------------------------
@@ -636,39 +847,41 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	// ------------------------------------------------------------------
 
 	function editAllowed(ctx: ExtensionContext, filePath: string): boolean {
-		const p = policy(repair ? REPAIR_STATE : state);
+		const p = policy(repair ? REPAIR_STATE : state());
 		const absolute = resolvePath(ctx.cwd, filePath);
 		switch (p.edit) {
 			case "any":
-				return true;
+				// The scope's root, minus the boundary: the project scope never edits workflow/.
+				return editableInScope(ctx.cwd, current, absolute);
 			case "none":
 				return false;
 			case "specs": {
-				const root = resolvePath(ctx.cwd, SPECS_DIR);
+				const root = specsDirOf(ctx.cwd, current);
 				if (!absolute.startsWith(`${root}/`)) return false;
 				const relative = absolute.slice(root.length + 1);
 				return relative.endsWith(".md") && !relative.includes("/");
 			}
 			case "plan":
-				return absolute === resolvePath(ctx.cwd, PLAN_FILE);
+				return absolute === planPath(ctx, current);
 			case "workflow": {
-				const root = resolvePath(ctx.cwd, WORKFLOW_DIR);
+				const root = rootOf(ctx.cwd, "workflow");
 				return absolute === root || absolute.startsWith(`${root}/`);
 			}
 		}
 	}
 
 	function editDeniedReason(ctx: ExtensionContext): string {
-		const p = policy(repair ? REPAIR_STATE : state);
+		const shown = repair ? REPAIR_STATE : state();
+		const p = policy(shown);
 		switch (p.edit) {
 			case "none":
-				return `No file may be modified in ${state}.`;
+				return `No file may be modified in ${shown} (${current} scope).`;
 			case "specs":
-				return `Only .md files directly under ${SPECS_DIR}/ may be modified in ${state}.`;
+				return `Only .md files directly under ${specsDirOf(ctx.cwd, current)}/ may be modified in ${shown} (${current} scope).`;
 			case "plan":
-				return `Only ${PLAN_FILE} may be modified in ${state}.`;
+				return `Only ${planPath(ctx, current)} may be modified in ${shown} (${current} scope).`;
 			case "workflow":
-				return `Only files under ${WORKFLOW_DIR}/ may be modified in ${state}.`;
+				return `Only files under ${WORKFLOW_DIR}/ may be modified in ${shown}.`;
 			case "any":
 				return "";
 		}
@@ -693,10 +906,17 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		state = restoreState(ctx);
-		blockedBy = null;
+		const restored = restoreStates(ctx);
+		current = restored.current;
+		for (const scope of SCOPES) {
+			states[scope] = restored.states[scope];
+			blockedBy[scope] = null;
+			quickPass[scope] = false;
+			heldIteration[scope] = false;
+			lostIterationNoticed[scope] = false;
+		}
 
-		baseTools = configuredTools();
+		baseTools = toolBaseline(ctx);
 
 		if (!enabled) {
 			ctx.ui.setStatus(STATUS_KEY, undefined);
@@ -705,24 +925,36 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		}
 		installBadge(ctx);
 
-		const path = recordPath(ctx);
 		const me = ctx.sessionManager.getSessionId();
 
-		// Closed backstage by another session: land in IDLE, never resume the work.
-		if (consumeClosed(path, me)) {
-			state = "IDLE";
+		// Another session switched to this one from the other scope and asked for its
+		// scope to be current; the intent was left in that scope's record file.
+		for (const scope of SCOPES) {
+			if (!consumeFocus(recordPath(ctx, scope), me)) continue;
+			if (current === scope) continue;
+			current = scope;
 			persist(ctx);
-			ctx.ui.notify(CLOSED_NOTICE, "warning");
+			ctx.ui.notify(`This session is now in the ${scope} scope: another session asked for it.`, "info");
 		}
+
+		// Closed backstage by another session: land in IDLE of the scope that was closed.
+		syncClosed(ctx);
 
 		// The iteration record is authoritative for the session that owns it: a session that was
 		// disabled, reloaded or restarted comes back into its iteration, not into IDLE.
-		const held = readIterationRecord(path);
-		const mine = held && held.sessionId === me ? held : null;
-		const resumed = resolveResumeState(ctx);
-		if (resumed !== state) {
-			state = resumed;
-			persist(ctx);
+		for (const scope of SCOPES) {
+			const resumed = resolveResumeState(ctx, scope);
+			if (resumed === states[scope]) continue;
+			states[scope] = resumed;
+			persist(ctx, scope);
+		}
+
+		// `S8` is repair mode; a session that resumes in it can only be in repair mode.
+		if (SCOPES.some((scope) => states[scope] === REPAIR_STATE)) {
+			enterRepair(ctx, "a session resumed in S8, which only repair mode may enter");
+			syncTools(ctx);
+			syncLabel(ctx);
+			return;
 		}
 
 		checkConsistency(ctx);
@@ -732,23 +964,27 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		if (mine && canOwnIteration(mine.state)) {
-			updateIterationRecord(path, me, state);
-			heldIteration = true;
-		} else if (ITERATION_STATES.includes(state)) {
-			// A missing iteration record is not a bug here: the state proves the iteration.
-			recreateIterationRecord(ctx);
-			if (repair) return;
+		for (const scope of SCOPES) {
+			const path = recordPath(ctx, scope);
+			const held = readIterationRecord(path);
+			const mine = held && held.sessionId === me ? held : null;
+			if (mine && canOwnIteration(mine.state)) {
+				updateIterationRecord(path, me, states[scope]);
+				heldIteration[scope] = true;
+			} else if (ITERATION_STATES.includes(states[scope])) {
+				// A missing iteration record is not a bug here: the state proves the iteration.
+				recreateIterationRecord(ctx, scope);
+				if (repair) return;
+			}
+			if (held && held.sessionId !== me) {
+				ctx.ui.notify(
+					`Iteration ${held.iterationId} is open in the ${scope} scope in session ${shortId(held.sessionId)} in ${held.state}. /proceed s switches to it; /resume picks it.`,
+					"info",
+				);
+			}
 		}
 
-		if (held && held.sessionId !== me) {
-			ctx.ui.notify(
-				`Iteration ${held.iterationId} is open in session ${shortId(held.sessionId)} in ${held.state}. /proceed s switches to it; /resume picks it.`,
-				"info",
-			);
-		}
-
-		refreshBlocked(ctx);
+		refreshAllBlocked(ctx);
 		syncTools(ctx);
 		syncLabel(ctx);
 	});
@@ -757,7 +993,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		if (event.source === "extension") return;
 		if (!enabled || repair) return;
 
-		const effect = chatEffect(state);
+		const effect = chatEffect(state());
 		if (effect === "start") {
 			applyState(ctx, "S1");
 			return;
@@ -779,7 +1015,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		refreshBlocked(ctx);
 		syncLabel(ctx);
 		const sections = event.systemPromptOptions.sections;
-		sections.workflow = statePrompt(repair ? REPAIR_STATE : state, promptContext(ctx));
+		sections.workflow = statePrompt(repair ? REPAIR_STATE : state(), promptContext(ctx));
 	});
 
 	/**
@@ -791,7 +1027,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	pi.on("context_with_system", async (event, ctx) => {
 		if (!enabled) return undefined;
 		checkConsistency(ctx);
-		const section = statePrompt(repair ? REPAIR_STATE : state, promptContext(ctx));
+		const section = statePrompt(repair ? REPAIR_STATE : state(), promptContext(ctx));
 		const patched = reassertStateSection(event.messages, section);
 		traceRequest(ctx, section, patched !== undefined, event.messages.length);
 		return patched;
@@ -817,11 +1053,11 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		}
 
 		if (SHELL_TOOLS.includes(event.toolName)) {
-			const p = policy(state);
+			const p = policy(repair ? REPAIR_STATE : state());
 			if (p.shell !== "free") {
 				return {
 					block: true,
-					reason: `Shell is not directly available in ${state}. Use ${GATED_SHELL_TOOL}(command, purpose, why_safe) so the human can approve it.`,
+					reason: `Shell is not directly available in ${state()}. Use ${GATED_SHELL_TOOL}(command, purpose, why_safe) so the human can approve it.`,
 				};
 			}
 		}
@@ -839,7 +1075,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			["q", "n", "s"]
 				.filter((a) => a.startsWith(prefix))
 				.map((a) => ({ value: a, label: a })),
-		handler: async (raw, ctx) => {
+			handler: async (raw, ctx) => {
 			if (!enabled) {
 				ctx.ui.notify("The workflow is disabled in this session. /workflow enable turns it back on.", "error");
 				return;
@@ -847,7 +1083,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			checkConsistency(ctx);
 			if (repair) {
 				ctx.ui.notify(
-					`Repair mode (${REPAIR_STATE}): the iteration record and the sessions disagree. Fix the plugin, then restart pi. Iteration record file: ${recordPath(ctx)}`,
+					`Repair mode (${REPAIR_STATE}): fix the plugin, then restart pi. Iteration record file: ${recordPath(ctx, current)}`,
 					"error",
 				);
 				return;
@@ -862,8 +1098,8 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 				return;
 			}
 
-			const outcome = resolve(state, arg);
-			const from = state;
+			const outcome = resolve(state(), arg);
+			const from = state();
 			// The prompt in flight was built for the old state. Changing it underneath
 			// leaves the agent acting on instructions that no longer hold, so refuse
 			// instead of applying it. `/proceed n` is the exception: it stops the run.
@@ -871,20 +1107,21 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 				outcome.kind === "move" || outcome.kind === "start-iteration" || outcome.kind === "abort";
 			if (changesState && arg !== "n" && !ctx.isIdle()) {
 				ctx.ui.notify(
-					`The agent is mid-turn: no state change now. Wait for it to finish, or press Esc. Still in ${state}.`,
+					`The agent is mid-turn: no state change now. Wait for it to finish, or press Esc. Still in ${state()} (${current} scope).`,
 					"error",
 				);
 				return;
 			}
 			switch (outcome.kind) {
 				case "abort": {
-					const record = readIterationRecord(recordPath(ctx));
+					const scope = current;
+					const record = readIterationRecord(recordPath(ctx, scope));
 					const me = ctx.sessionManager.getSessionId();
 					const mine = record && record.sessionId === me ? record : null;
 					if (!mine) {
 						// A pass without an iteration has nothing to mark or release; it is
 						// simply abandoned. `S1` holds no pass of its own.
-						if (!QUICK_PASS_STATES.includes(state)) {
+						if (!QUICK_PASS_STATES.includes(state())) {
 							ctx.ui.notify("There is nothing to abandon: this session holds no iteration.", "error");
 							return;
 						}
@@ -897,15 +1134,15 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 						return;
 					}
 					if (!ctx.isIdle()) ctx.abort();
-					markPlan(planPath(ctx), templatePath(ctx), "aborted", mine.iterationId);
-					clearIterationRecord(recordPath(ctx), me);
+					markPlan(planPath(ctx, scope), templatePath(ctx), "aborted", mine.iterationId);
+					clearIterationRecord(recordPath(ctx, scope), me);
 					// We ended the iteration ourselves: without this, the next consistency check
 					// would read the missing record as a lost one and warn about it.
-					heldIteration = false;
-					lostIterationNoticed = false;
+					heldIteration[scope] = false;
+					lostIterationNoticed[scope] = false;
 					applyState(ctx, outcome.to);
 					ctx.ui.notify(
-						`Iteration ${mine.iterationId} aborted. Its plan is marked aborted and moves to ${ARCHIVE_DIR}/ when the next iteration starts. Spec edits stay in ${SPECS_DIR}/ — note what is not implemented yet as TODO there. /proceed starts the next iteration.`,
+						`Iteration ${mine.iterationId} aborted (${scope} scope). Its plan is marked aborted and moves to ${archiveDirOf(ctx.cwd, scope)}/ when the next iteration starts. Spec edits stay in ${specsDirOf(ctx.cwd, scope)}/ — note what is not implemented yet as TODO there. /proceed starts the next iteration.`,
 						"info",
 					);
 					return;
@@ -913,25 +1150,25 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 				case "move":
 				case "start-iteration":
 					await guardedMove(ctx, outcome.to);
-					await handover(ctx, from, state);
+					await handover(ctx, from, state());
 					return;
 				case "switch": {
-					const holder = readIterationRecord(recordPath(ctx));
+					const holder = readIterationRecord(recordPath(ctx, current));
 					if (!holder) {
 						ctx.ui.notify(
-							"/proceed s: nothing is unfinished, there is no session to switch to.",
+							`/proceed s: nothing is unfinished in the ${current} scope, there is no session to switch to.`,
 							"error",
 						);
 						return;
 					}
 					if (holder.sessionId === ctx.sessionManager.getSessionId()) {
 						ctx.ui.notify(
-							`/proceed s: this session already holds the workflow (${holder.state}). Nothing to switch to.`,
+							`/proceed s: this session already holds the ${current} scope (${holder.state}). Nothing to switch to.`,
 							"warning",
 						);
 						return;
 					}
-					await switchToSession(ctx, holder);
+					await switchToHolder(ctx, holder);
 					return;
 				}
 				case "selector":
@@ -945,32 +1182,38 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	});
 
 	// ------------------------------------------------------------------
-	// /workflow — kill switch and the way into S8 from anywhere
+	// /workflow — kill switch, repair mode and the way between the two scopes
 	// ------------------------------------------------------------------
 
 	pi.registerCommand("workflow", {
-		description: "Workflow control: enable, disable, or jump to S8 IMPROVING",
+		description: "Workflow control: enable, disable, repair, or switch between the workflow and project scopes",
 		getArgumentCompletions: (prefix) =>
-			["enable", "disable", "improve"]
+			["enable", "disable", "improve", "project", "repair"]
 				.filter((verb) => verb.startsWith(prefix))
 				.map((verb) => ({ value: verb, label: verb })),
 		handler: async (raw, ctx) => {
 			const verb = raw.trim().toLowerCase();
 
 			if (verb === "") {
-				const record = enabled ? readIterationRecord(recordPath(ctx)) : null;
-				const mine =
-					record && record.sessionId === ctx.sessionManager.getSessionId() ? record : null;
-				const iteration = mine ? `Iteration ${mine.iterationId}. ` : "";
-				const holder = !record
-					? "free"
-					: `${shortId(record.sessionId)} in ${record.state} (iteration ${record.iterationId})`;
-				ctx.ui.notify(
-					enabled
-						? `${iteration}Workflow ${repair ? "REPAIR" : state}${blockedBy ? " (blocked)" : ""}. record: ${holder}.`
-						: "Workflow disabled in this session.",
-					"info",
-				);
+				const me = ctx.sessionManager.getSessionId();
+				if (!enabled) {
+					ctx.ui.notify("Workflow disabled in this session.", "info");
+					return;
+				}
+				const lines = SCOPES.map((scope) => {
+					const record = readIterationRecord(recordPath(ctx, scope));
+					const mine = record && record.sessionId === me ? record : null;
+					const holder = !record
+						? "free"
+						: mine
+							? `held here in ${record.state} (iteration ${record.iterationId})`
+							: `session ${shortId(record.sessionId)} in ${record.state} (iteration ${record.iterationId})`;
+					const mark = scope === current ? "→" : " ";
+					const badge = repair ? "REPAIR" : label(states[scope], { repair: false, quickPass: quickPass[scope], scope });
+					const blocked = blockedBy[scope] ? " (blocked)" : "";
+					return `${mark} ${scope}: ${badge}${blocked} · record: ${holder}`;
+				});
+				ctx.ui.notify(`Workflow${repair ? " in REPAIR mode" : ""}:\n${lines.join("\n")}`, "info");
 				return;
 			}
 
@@ -978,13 +1221,14 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 				enabled = false;
 				repair = false;
 				repairCause = null;
-				blockedBy = null;
-				state = "IDLE";
+				for (const scope of SCOPES) blockedBy[scope] = null;
+				// Restore the pre-governance baseline; the live set only adds tools that
+				// appeared after the baseline was captured (an MCP server, `/tools`).
 				pi.setActiveTools([...new Set([...baseTools, ...configuredTools()])]);
 				ctx.ui.setStatus(STATUS_KEY, undefined);
 				removeBadge(ctx);
 				ctx.ui.notify(
-					"Workflow disabled for this session: normal tools restored, nothing governs. Nothing was written — the iteration record, PLAN.md and the state record are untouched — so /workflow enable or a restart returns you exactly where you were.",
+					"Workflow disabled for this session: normal tools restored, nothing governs. Nothing was written — the iteration records, both PLAN.md files and the state record are untouched — so /workflow enable or a restart returns you exactly where you were.",
 					"warning",
 				);
 				return;
@@ -992,7 +1236,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 
 			if (verb === "enable") {
 				if (enabled) {
-					ctx.ui.notify(`The workflow is already enabled (${state}).`, "info");
+					ctx.ui.notify(`The workflow is already enabled (${state()} in the ${current} scope).`, "info");
 					return;
 				}
 				enabled = true;
@@ -1001,46 +1245,64 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 				installBadge(ctx);
 				// Disabling writes nothing, so re-enabling returns the session where it was:
 				// the iteration record for an open iteration, the session record for everything else.
-				const resolved = resolveResumeState(ctx);
-				applyState(ctx, resolved);
+				let resumed = states[current];
+				for (const scope of SCOPES) {
+					const resolved = resolveResumeState(ctx, scope);
+					states[scope] = resolved;
+					if (scope === current) resumed = resolved;
+				}
+				applyState(ctx, resumed);
 				checkConsistency(ctx);
 				if (repair) return;
-				const record = readIterationRecord(recordPath(ctx));
+				if (SCOPES.some((scope) => states[scope] === REPAIR_STATE)) {
+					enterRepair(ctx, "a session resumed in S8, which only repair mode may enter");
+					return;
+				}
+				const record = readIterationRecord(recordPath(ctx, current));
 				const mine = record && record.sessionId === ctx.sessionManager.getSessionId() ? record : null;
 				ctx.ui.notify(
 					mine
-						? `Workflow enabled. Back in ${mine.state}, iteration ${mine.iterationId}.`
-						: `Workflow enabled. Back in ${resolved}.`,
+						? `Workflow enabled. Back in ${mine.state} (${current} scope), iteration ${mine.iterationId}.`
+						: `Workflow enabled. Back in ${resumed} (${current} scope).`,
 					"info",
 				);
 				return;
 			}
 
-			if (verb === "improve") {
+			if (verb === "repair") {
+				if (!enabled) {
+					ctx.ui.notify("The workflow is disabled here. /workflow enable first.", "error");
+					return;
+				}
+				if (repair) {
+					ctx.ui.notify(
+						`Already in repair mode (${REPAIR_STATE}). Fix the plugin, then restart pi. Iteration record file: ${recordPath(ctx, current)}`,
+						"info",
+					);
+					return;
+				}
+				enterRepair(ctx, "the human asked to repair the plugin with /workflow repair");
+				return;
+			}
+
+			if (verb === "improve" || verb === "project") {
 				if (!enabled) {
 					ctx.ui.notify(
-						"The workflow is disabled here, so S8 does not apply. /workflow enable first.",
+						"The workflow is disabled here. /workflow enable first.",
 						"error",
 					);
 					return;
 				}
-				if (repair) {
-					ctx.ui.notify(`Already in repair mode (${REPAIR_STATE}).`, "warning");
-					return;
-				}
-				if (!ctx.isIdle()) ctx.abort();
-				const from = state;
-				applyState(ctx, "S8");
-				await handover(ctx, from, "S8");
-				ctx.ui.notify(
-					"S8 IMPROVING: the workflow is the target, edits are limited to workflow/.",
-					"info",
-				);
+				// Only `improve` is the intent to work; `project` is a return and must leave an
+				// `IDLE` project scope `IDLE`.
+				await switchScope(ctx, verb === "improve" ? "workflow" : "project", {
+					start: verb === "improve",
+				});
 				return;
 			}
 
 			ctx.ui.notify(
-				`Unknown /workflow argument "${raw.trim()}". Use /workflow, /workflow enable, /workflow disable or /workflow improve.`,
+				`Unknown /workflow argument "${raw.trim()}". Use /workflow, /workflow enable, /workflow disable, /workflow repair, /workflow improve or /workflow project.`,
 				"error",
 			);
 		},
@@ -1073,8 +1335,8 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			checkConsistency(ctx);
 			if (repair) return text(`Repair mode (${REPAIR_STATE}): fix the plugin, then restart pi.`, true);
 
-			const from = state;
-			const record = readIterationRecord(recordPath(ctx));
+			const from = state();
+			const record = readIterationRecord(recordPath(ctx, current));
 			const iterationOpen = record !== null && record.sessionId === ctx.sessionManager.getSessionId();
 			const outcome = resolveAdvance(from, params.state, { iterationOpen });
 			if (outcome.kind === "error") return text(outcome.message, true);
@@ -1104,19 +1366,23 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			checkConsistency(ctx);
 			const me = ctx.sessionManager.getSessionId();
 			if (!enabled) {
-				const resume = resolveResumeState(ctx);
+				const resume = resolveResumeState(ctx, current);
 				return text(
-					`[workflow] disabled in this session. Nothing governs here; /workflow enable resumes in ${resume}.`,
+					`[workflow] disabled in this session. Nothing governs here; /workflow enable resumes in ${resume} (${current} scope).`,
 				);
 			}
-			const effective = repair ? REPAIR_STATE : state;
-			const record = readIterationRecord(recordPath(ctx));
-			const holder = !record
-				? "free"
-				: record.sessionId === me
-					? `held by this session in ${record.state} (iteration ${record.iterationId})`
-					: `held by session ${shortId(record.sessionId)} in ${record.state} (iteration ${record.iterationId})`;
-			const head = `[workflow] ${label(effective, { repair })} · record: ${holder}${blockedBy ? " · blocked" : ""}`;
+			const effective = repair ? REPAIR_STATE : state();
+			const scopes = SCOPES.map((scope) => {
+				const record = readIterationRecord(recordPath(ctx, scope));
+				const holder = !record
+					? "free"
+					: record.sessionId === me
+						? `held by this session in ${record.state} (iteration ${record.iterationId})`
+						: `held by session ${shortId(record.sessionId)} in ${record.state} (iteration ${record.iterationId})`;
+				const blocked = blockedBy[scope] ? " · blocked" : "";
+				return `${scope}${scope === current ? " (current)" : ""}: ${states[scope]}${blocked} · record: ${holder}`;
+			});
+			const head = `[workflow] ${label(effective, { repair, scope: current })} · ${scopes.join(" | ")}`;
 			return text(`${head}\n\n${statePrompt(effective, promptContext(ctx))}`);
 		},
 	};
@@ -1151,9 +1417,9 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			checkConsistency(ctx);
 			if (repair) return text(`Repair mode (${REPAIR_STATE}): fix the plugin, then restart pi.`, true);
 
-			if (policy(state).shell === "free") {
+			if (policy(repair ? REPAIR_STATE : state()).shell === "free") {
 				return text(
-					`Shell is free in ${state}: use bash directly. ${GATED_SHELL_TOOL} is for read-only states.`,
+					`Shell is free in ${repair ? REPAIR_STATE : state()}: use bash directly. ${GATED_SHELL_TOOL} is for read-only states.`,
 					true,
 				);
 			}
