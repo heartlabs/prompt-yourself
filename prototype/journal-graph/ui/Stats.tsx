@@ -23,7 +23,7 @@ export function Stats({ index, changelog, entries, report }: Props) {
       <div className="stat-cards">
         <Card label="events" value={data.counts.events} />
         <Card label="entities" value={data.counts.entities} />
-        <Card label="edges" value={`${data.counts.edges} (${data.counts.retired} retired)`} />
+        <Card label="edges" value={`${data.counts.edges} (${data.counts.retired} ended)`} />
         <Card label="entity relations" value={data.counts.relations} />
         <Card label="events without builds" value={data.counts.orphanEvents} />
         <Card label="entities never mentioned" value={data.counts.orphanEntities} />
@@ -162,12 +162,12 @@ export function Stats({ index, changelog, entries, report }: Props) {
           </table>
         </Section>
 
-        <Section title="retired relationships" hint="Relationships that ended and were not replaced.">
+        <Section title="ended relationships" hint="Relationships that ended and were not replaced.">
           <table className="stat-table">
             <thead>
               <tr>
                 <th>edge</th>
-                <th className="num">retired by</th>
+                <th className="num">ended by</th>
               </tr>
             </thead>
             <tbody>
@@ -454,8 +454,8 @@ function computeStats(index: GraphIndex, changelog: ChangelogEntry[], entries: E
         from: nameOf(edge.from),
         to: nameOf(edge.to),
         caption: edge.caption,
-        by: edge.retired_by,
-        date: edge.retired_by ? dateOfEvent.get(edge.retired_by) ?? seqDate.get(seq) ?? null : seqDate.get(seq) ?? null,
+        by: edge.endedBy,
+        date: edge.endedBy ? dateOfEvent.get(edge.endedBy) ?? seqDate.get(seq) ?? null : seqDate.get(seq) ?? null,
       };
     });
 

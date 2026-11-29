@@ -1,8 +1,11 @@
 import type { EdgeNode, EntityNode, EventNode, GraphStore } from './graph.ts';
 import type { Mutations } from './model.ts';
-import { normalizeCaption, slugify } from './ids.ts';
+import { isValidDate, normalizeCaption, slugify } from './ids.ts';
+import { emptyEdgeState, type EdgeState } from './state.ts';
 
 export type ChangelogEntry = {
+  /** 2 = edges carry no status or counts; they are folded from this log. */
+  v: 2;
   seq: number;
   at: string;
   /** Mutation round of the day (0 = first attempt, 1..3 = repair rounds). */
@@ -24,11 +27,18 @@ export type RefusalCode =
   | 'invalid_caption'
   | 'empty_description'
   | 'missing_event_ids'
-  | 'retire_assert_conflict'
+  | 'end_assert_conflict'
   | 'caption_conflict'
+  | 'caption_immutable'
+  | 'caption_names_endpoint'
+  | 'ended_relation'
+  | 'edge_already_ended'
+  | 'edge_not_ended'
+  | 'temporary_without_expiry'
+  | 'expiry_without_expectation'
+  | 'invalid_expiry'
   | 'identity_change'
   | 'self_edge'
-  | 'edge_already_retired'
   | 'compiler_owned_edge'
   | 'batch_conflict'
   | 'entity_unchanged'
@@ -38,12 +48,12 @@ export type OutcomeCode =
   | 'entity_created'
   | 'entity_updated'
   | 'edge_created'
-  | 'edge_reinforced'
-  | 'edge_updated'
+  | 'edge_asserted'
+  | 'edge_expectation'
   | 'edge_revived'
-  | 'edge_retired';
+  | 'edge_ended';
 
-export type MutationSlot = 'entity' | 'edge' | 'retire_edge';
+export type MutationSlot = 'entity' | 'edge' | 'end_edge' | 'revive_edge';
 
 export type Refusal = {
   date: string;
@@ -75,6 +85,8 @@ export type ApplyContext = {
   dayEventIds: string[];
   /** edge id -> event ids that already touched it today (across repair rounds). */
   touched: Map<string, Set<string>>;
+  /** edge id -> derived status and evidence, kept in step with the log as it is written. */
+  edges: Map<string, EdgeState>;
   now: () => string;
 };
 
@@ -165,16 +177,12 @@ export function deriveBuildsEdges(ctx: ApplyContext, changelogStart: number): nu
       to: entityId,
       caption: 'builds',
       bidirectional: false,
-      retired: false,
-      weight: 1,
-      last_event_id: eventId,
     };
     ctx.store.edges.set(id, edge);
     log(ctx, 'edge.create', { kind: 'edge', id }, null, {
       from: eventId,
       to: entityId,
       caption: 'builds',
-      weight: 1,
     }, [eventId]);
     created++;
   }
@@ -192,10 +200,12 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
   /** entity/edge id -> key of the mutation that already targets it in this batch. */
   const entityTargets = new Map<string, string>();
   const edgeTargets = new Map<string, string>();
-  /** edge id -> key of the edge mutation that asserted (created/reinforced) it. */
+  /** edge id -> key of the edge mutation that asserted (created/asserted) it. */
   const assertedBy = new Map<string, string>();
-  /** edge id -> key of the retire mutation that retired it in this batch. */
-  const retiredBy = new Map<string, string>();
+  /** edge id -> key of the end mutation that ended it in this batch. */
+  const endedBy = new Map<string, string>();
+  /** edge id -> key of the revive mutation that revived it in this batch. */
+  const revivedBy = new Map<string, string>();
 
   const refuse = (where: MutationSlot, index: number, code: RefusalCode, message: string): void => {
     refusals.push({ date: ctx.date, round: ctx.round, where, index, code, message });
@@ -391,8 +401,8 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
       refuse(
         'edge',
         index,
-        'retire_assert_conflict',
-        'the same relationship is retired by another mutation in this batch; resolve it in one step instead',
+        'end_assert_conflict',
+        'the same relationship is ended by another mutation in this batch; resolve it in one step instead',
       );
       return;
     }
@@ -435,6 +445,17 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
       );
       return;
     }
+    const named = namesEndpoint(caption, from.entity) ?? namesEndpoint(caption, to.entity);
+    if (named) {
+      refuse(
+        'edge',
+        index,
+        'caption_names_endpoint',
+        `"${caption}" repeats the caption of ${named.id} ("${named.caption}"). The endpoints already supply subject and ` +
+          `object: write only the predicate phrase ("invests in" for Me --invests in--> Pottery).`,
+      );
+      return;
+    }
 
     const bidirectional = mutation.bidirectional ?? false;
     const rawId = mutation.id?.trim();
@@ -470,7 +491,7 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
           index,
           'identity_change',
           `${edge.id} is ${describeEdge(ctx, edge)}; direction and mutuality cannot change in place. ` +
-            `Retire ${edge.id} and create the new relationship.`,
+            `End ${edge.id} and create the new relationship.`,
         );
         return;
       }
@@ -490,43 +511,66 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
         return;
       }
 
-      const conflictKey = retiredBy.get(edge.id);
+      const conflictKey = endedBy.get(edge.id);
       if (conflictKey) {
         refuse(
           'edge',
           index,
-          'retire_assert_conflict',
-          `${edge.id} is retired by another mutation in this batch; a batch cannot both end and restate the same relationship`,
+          'end_assert_conflict',
+          `${edge.id} is ended by another mutation in this batch; a batch cannot both end and assert the same relationship`,
         );
         retro.push(conflictKey, key);
         return;
       }
-
-      const rename = normalizeCaption(caption) !== normalizeCaption(edge.caption);
-      if (rename) {
-        const clash = findEdgeByKey(ctx.store, from.entity.id, to.entity.id, caption, bidirectional, edge.id);
-        if (clash) {
-          refuse(
-            'edge',
-            index,
-            'caption_conflict',
-            `${clash.id} already carries the caption "${clash.caption}" between these entities; ` +
-              `several relationships between the same pair need different captions`,
-          );
-          return;
-        }
+      const reviving = revivedBy.get(edge.id);
+      if (reviving) {
+        refuse(
+          'edge',
+          index,
+          'batch_conflict',
+          `${edge.id} is revived by mutation ${reviving} in this batch; leave it to the revival`,
+        );
+        return;
       }
 
-      const beforeWeight = edge.weight ?? 1;
-      const gained = touchEdge(ctx, edge, eventIds);
+      // A caption is the claim: it is never rewritten, and restating it does not revive.
+      if (normalizeCaption(caption) !== normalizeCaption(edge.caption)) {
+        refuse(
+          'edge',
+          index,
+          'caption_immutable',
+          `${edge.id} says "${edge.caption}"; a claim is never rewritten. End ${edge.id} and create the new claim as its own relationship.`,
+        );
+        return;
+      }
+      const state = stateOf(ctx, edge.id);
+      if (state.status === 'ended') {
+        refuse(
+          'edge',
+          index,
+          'ended_relation',
+          `${describeEdge(ctx, edge)} ended ${state.endedOn ?? 'earlier'}. Restating the caption does not bring it back: ` +
+            `if today's event re-establishes the claim, name ${edge.id} in "revive_edges".`,
+        );
+        return;
+      }
 
-      if (!edge.retired && !rename && gained === 0) {
+      const marker = resolveMarker(edge, mutation);
+      if (!marker.ok) {
+        refuse('edge', index, marker.code, marker.message);
+        return;
+      }
+
+      const gained = assertEdge(ctx, edge, eventIds);
+      const changesMarker =
+        marker.expectation !== edge.expectation || marker.expiry !== edge.expiry;
+      if (gained === 0 && !changesMarker) {
         refuse(
           'edge',
           index,
           'edge_unchanged',
-          `${describeEdge(ctx, edge)} was already touched by ${eventIds.join(', ')} today and nothing else changes. ` +
-            'Do not restate a relationship for an event that already counted; only include it when a different event of this day touches it.',
+          `${describeEdge(ctx, edge)} was already asserted by ${eventIds.join(', ')} today and nothing else changes. ` +
+            'Do not restate a relationship for an event that already counted; only include it when a different event of this day asserts it.',
         );
         return;
       }
@@ -534,84 +578,42 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
       edgeTargets.set(edge.id, key);
       assertedBy.set(edge.id, key);
 
-      if (edge.retired) {
-        edge.retired = false;
-        delete edge.retired_by;
+      if (changesMarker) {
+        const before = { expectation: edge.expectation, expiry: edge.expiry };
+        if (marker.expectation) edge.expectation = marker.expectation;
+        else delete edge.expectation;
+        if (marker.expiry) edge.expiry = marker.expiry;
+        else delete edge.expiry;
         log(
           ctx,
-          'edge.revive',
-          { kind: 'edge', id: edge.id },
-          { retired: true, weight: beforeWeight },
-          { retired: false, weight: edge.weight },
-          eventIds,
-        );
-        if (rename) {
-          log(
-            ctx,
-            'edge.update_caption',
-            { kind: 'edge', id: edge.id },
-            { caption: edge.caption },
-            { caption },
-            eventIds,
-          );
-          edge.caption = caption;
-        }
-        outcomes.push({
-          date: ctx.date,
-          round: ctx.round,
-          where: 'edge',
-          index,
-          code: 'edge_revived',
-          id: edge.id,
-          summary: `${describeEdge(ctx, edge)} (w${edge.weight})`,
-        });
-        return;
-      }
-
-      if (rename) {
-        const before = { caption: edge.caption, weight: beforeWeight };
-        edge.caption = caption;
-        log(
-          ctx,
-          'edge.update_caption',
+          'edge.expectation',
           { kind: 'edge', id: edge.id },
           before,
-          { caption, weight: edge.weight },
+          { expectation: edge.expectation, expiry: edge.expiry },
           eventIds,
         );
-        outcomes.push({
-          date: ctx.date,
-          round: ctx.round,
-          where: 'edge',
-          index,
-          code: 'edge_updated',
-          id: edge.id,
-          summary: `${describeEdge(ctx, edge)} (w${edge.weight})`,
-        });
-        return;
       }
-
-      log(
-        ctx,
-        'edge.reinforce',
-        { kind: 'edge', id: edge.id },
-        { weight: beforeWeight },
-        { weight: edge.weight },
-        eventIds,
-      );
+      if (gained > 0) {
+        log(ctx, 'edge.assert', { kind: 'edge', id: edge.id }, null, { caption: edge.caption }, eventIds);
+      }
       outcomes.push({
         date: ctx.date,
         round: ctx.round,
         where: 'edge',
         index,
-        code: 'edge_reinforced',
+        code: changesMarker ? 'edge_expectation' : 'edge_asserted',
         id: edge.id,
-        summary: `${describeEdge(ctx, edge)} (w${edge.weight})`,
+        summary: describeEdge(ctx, edge),
       });
       return;
     }
 
-    const node = createEdge(ctx, from.entity.id, to.entity.id, caption, bidirectional, eventIds);
+    const marker = resolveMarker(undefined, mutation);
+    if (!marker.ok) {
+      refuse('edge', index, marker.code, marker.message);
+      return;
+    }
+    const node = createEdge(ctx, from.entity.id, to.entity.id, caption, bidirectional, marker, eventIds);
     edgeTargets.set(node.id, key);
     assertedBy.set(node.id, key);
     outcomes.push({
@@ -621,99 +623,170 @@ function runBatch(ctx: ApplyContext, mutations: Mutations, excluded: Set<string>
       index,
       code: 'edge_created',
       id: node.id,
-      summary: `${describeEdge(ctx, node)} (w${node.weight})`,
+      summary: describeEdge(ctx, node),
     });
   });
 
-  /* ------------------------------------------------------------ retire_edges */
+  /* ------------------------------------------------------------------ end_edges */
 
-  mutations.retire_edges.forEach((mutation, index) => {
-    const key = `retire_edge:${index}`;
+  mutations.end_edges.forEach((mutation, index) => {
+    const key = `end_edge:${index}`;
     if (excluded.has(key)) {
       refuse(
-        'retire_edge',
+        'end_edge',
         index,
-        'retire_assert_conflict',
-        'the same relationship is restated by another mutation in this batch; resolve it in one step instead',
+        'end_assert_conflict',
+        'the same relationship is asserted by another mutation in this batch; resolve it in one step instead',
       );
       return;
     }
 
-    const eventIds = eventIdsOf('retire_edge', index, mutation.event_ids);
+    const eventIds = eventIdsOf('end_edge', index, mutation.event_ids);
     if (!eventIds) return;
 
     const rawId = mutation.id?.trim();
     const edge = rawId ? ctx.store.edges.get(rawId) : undefined;
     if (!edge) {
       refuse(
-        'retire_edge',
+        'end_edge',
         index,
         'unknown_edge_id',
-        `no edge ${rawId || '(empty id)'}. Retire by the id shown in the catalog; captions do not identify an edge.`,
+        `no edge ${rawId || '(empty id)'}. End by the id shown in the catalog; captions do not identify an edge.`,
       );
       return;
     }
     if (edge.caption === 'builds') {
       refuse(
-        'retire_edge',
+        'end_edge',
         index,
         'compiler_owned_edge',
-        `${edge.id} is a compiler-owned event edge; it cannot be retired`,
+        `${edge.id} is a compiler-owned event edge; it cannot be ended`,
       );
       return;
     }
-    if (retiredBy.has(edge.id)) {
+    if (endedBy.has(edge.id)) {
       refuse(
-        'retire_edge',
+        'end_edge',
         index,
         'batch_conflict',
-        `${edge.id} is already retired by mutation ${retiredBy.get(edge.id)} in this batch`,
+        `${edge.id} is already ended by mutation ${endedBy.get(edge.id)} in this batch`,
       );
       return;
     }
     const conflictKey = assertedBy.get(edge.id);
     if (conflictKey) {
       refuse(
-        'retire_edge',
+        'end_edge',
         index,
-        'retire_assert_conflict',
-        `${edge.id} is asserted by another mutation in this batch; a batch cannot both restate and end the same relationship`,
+        'end_assert_conflict',
+        `${edge.id} is asserted by another mutation in this batch; a batch cannot both assert and end the same relationship`,
       );
       retro.push(conflictKey, key);
       return;
     }
-    if (edge.retired) {
+    const state = stateOf(ctx, edge.id);
+    if (state.status === 'ended') {
       refuse(
-        'retire_edge',
+        'end_edge',
         index,
-        'edge_already_retired',
-        `${edge.id} is already retired (by ${edge.retired_by ?? 'an earlier event'}); nothing to end`,
+        'edge_already_ended',
+        `${edge.id} ended ${state.endedOn ?? 'earlier'}${state.endedBy ? ` (by ${state.endedBy})` : ''}; nothing to end`,
       );
       return;
     }
 
-    const beforeWeight = edge.weight ?? 1;
-    edge.retired = true;
-    edge.retired_by = eventIds.at(-1);
-    touchEdge(ctx, edge, eventIds);
+    state.status = 'ended';
+    state.endedBy = eventIds.at(-1);
+    state.endedOn = ctx.store.events.get(state.endedBy ?? '')?.datestamp;
     log(
       ctx,
-      'edge.retire',
+      'edge.end',
       { kind: 'edge', id: edge.id },
-      { retired: false, weight: beforeWeight },
-      { retired: true, retired_by: edge.retired_by, weight: edge.weight },
+      { status: 'current' },
+      { status: 'ended', ended_by: state.endedBy },
       eventIds,
       mutation.reason,
     );
-    retiredBy.set(edge.id, key);
+    endedBy.set(edge.id, key);
     outcomes.push({
       date: ctx.date,
       round: ctx.round,
-      where: 'retire_edge',
+      where: 'end_edge',
       index,
-      code: 'edge_retired',
+      code: 'edge_ended',
       id: edge.id,
-      summary: `${describeEdge(ctx, edge)} (w${edge.weight})`,
+      summary: describeEdge(ctx, edge),
+    });
+  });
+
+  /* --------------------------------------------------------------- revive_edges */
+
+  mutations.revive_edges.forEach((mutation, index) => {
+    const key = `revive_edge:${index}`;
+    if (excluded.has(key)) {
+      refuse('revive_edge', index, 'batch_conflict', 'this revival is contradicted by another mutation in the batch');
+      return;
+    }
+
+    const eventIds = eventIdsOf('revive_edge', index, mutation.event_ids);
+    if (!eventIds) return;
+
+    const rawId = mutation.id?.trim();
+    const edge = rawId ? ctx.store.edges.get(rawId) : undefined;
+    if (!edge) {
+      refuse(
+        'revive_edge',
+        index,
+        'unknown_edge_id',
+        `no edge ${rawId || '(empty id)'}. Revive by the id shown in the catalog.`,
+      );
+      return;
+    }
+    if (edge.caption === 'builds') {
+      refuse(
+        'revive_edge',
+        index,
+        'compiler_owned_edge',
+        `${edge.id} is a compiler-owned event edge; it cannot be revived`,
+      );
+      return;
+    }
+    if (assertedBy.has(edge.id) || revivedBy.has(edge.id) || endedBy.has(edge.id)) {
+      refuse(
+        'revive_edge',
+        index,
+        'batch_conflict',
+        `${edge.id} is already targeted by another mutation in this batch; one mutation per relationship per batch`,
+      );
+      return;
+    }
+
+    const state = stateOf(ctx, edge.id);
+    if (state.status !== 'ended') {
+      refuse(
+        'revive_edge',
+        index,
+        'edge_not_ended',
+        `${edge.id} is current; there is nothing to revive. Assert it in "edges" instead.`,
+      );
+      return;
+    }
+
+    const before = { status: 'ended', ended_on: state.endedOn };
+    assertEdge(ctx, edge, eventIds);
+    state.status = 'current';
+    state.endedBy = undefined;
+    state.endedOn = undefined;
+    log(ctx, 'edge.revive', { kind: 'edge', id: edge.id }, before, { status: 'current' }, eventIds);
+    revivedBy.set(edge.id, key);
+    outcomes.push({
+      date: ctx.date,
+      round: ctx.round,
+      where: 'revive_edge',
+      index,
+      code: 'edge_revived',
+      id: edge.id,
+      summary: describeEdge(ctx, edge),
     });
   });
 
@@ -842,63 +915,121 @@ function createEntity(
   return node;
 }
 
+type Marker = { expectation?: 'durable' | 'temporary'; expiry?: string };
+
+/**
+ * The expectation marker and its expiry. Called for every edge mutation so the
+ * "temporary needs a date" and "no date without a marker" rules hold in one place.
+ */
+function resolveMarker(
+  current: EdgeNode | undefined,
+  mutation: { expectation?: 'durable' | 'temporary' | null; expiry?: string | null },
+): { ok: true; expectation?: 'durable' | 'temporary'; expiry?: string } | {
+  ok: false;
+  code: RefusalCode;
+  message: string;
+} {
+  const stated = mutation.expectation ?? undefined;
+  const statedExpiry = mutation.expiry === undefined || mutation.expiry === null
+    ? undefined
+    : tidy(mutation.expiry);
+  const expectation = stated ?? current?.expectation;
+  const expiry = stated ? statedExpiry : statedExpiry ?? current?.expiry;
+
+  if (expiry && !isValidDate(expiry)) {
+    return {
+      ok: false,
+      code: 'invalid_expiry',
+      message: `expiry "${expiry}" is not a date. Use YYYY-MM-DD.`,
+    };
+  }
+  if (expectation === 'temporary' && !expiry) {
+    return {
+      ok: false,
+      code: 'temporary_without_expiry',
+      message:
+        'a temporary claim needs an expiry date (YYYY-MM-DD): until when does the journal expect it to hold? ' +
+        'If nothing says, leave "expectation" out instead of guessing.',
+    };
+  }
+  if (expectation !== 'temporary' && expiry) {
+    return {
+      ok: false,
+      code: 'expiry_without_expectation',
+      message: `an expiry only belongs to a temporary claim; drop "expiry" or set "expectation": "temporary".`,
+    };
+  }
+  return { ok: true, expectation, expiry: expectation === 'temporary' ? expiry : undefined };
+}
+
+/** Edge state for an edge, created on first use so new edges start current and empty. */
+function stateOf(ctx: ApplyContext, edgeId: string): EdgeState {
+  let state = ctx.edges.get(edgeId);
+  if (!state) {
+    state = emptyEdgeState();
+    ctx.edges.set(edgeId, state);
+  }
+  return state;
+}
+
+/** Adds one event per (edge, event) pair. Returns how many were new. */
+function assertEdge(ctx: ApplyContext, edge: EdgeNode, eventIds: string[]): number {
+  let touched = ctx.touched.get(edge.id);
+  if (!touched) {
+    touched = new Set<string>();
+    ctx.touched.set(edge.id, touched);
+  }
+  const state = stateOf(ctx, edge.id);
+  let gained = 0;
+  for (const eventId of eventIds) {
+    if (touched.has(eventId)) continue;
+    touched.add(eventId);
+    state.evidence.add(eventId);
+    gained++;
+  }
+  return gained;
+}
+
 function createEdge(
   ctx: ApplyContext,
   from: string,
   to: string,
   caption: string,
   bidirectional: boolean,
+  marker: Marker,
   eventIds: string[],
 ): EdgeNode {
   const base = bidirectional ? `edg_${[from, to].sort().join('--')}--bi` : `edg_${from}--${to}`;
   let id = base;
   let suffix = 2;
   while (ctx.store.edges.has(id)) id = `${base}-${suffix++}`;
-  const node: EdgeNode = {
-    type: 'edge',
-    id,
-    from,
-    to,
-    caption,
-    bidirectional,
-    retired: false,
-    weight: 1,
-    last_event_id: eventIds.at(-1),
-  };
+  const node: EdgeNode = { type: 'edge', id, from, to, caption, bidirectional };
+  if (marker.expectation) node.expectation = marker.expectation;
+  if (marker.expiry) node.expiry = marker.expiry;
   ctx.store.edges.set(id, node);
-  touchEdge(ctx, node, eventIds, { counted: true });
+  assertEdge(ctx, node, eventIds);
   log(ctx, 'edge.create', { kind: 'edge', id }, null, {
     from,
     to,
     caption,
     bidirectional,
-    weight: 1,
+    ...(marker.expectation ? { expectation: marker.expectation } : {}),
+    ...(marker.expiry ? { expiry: marker.expiry } : {}),
   }, eventIds);
   return node;
 }
 
-/** Counts one touch per (edge, event) pair inside a day, across repair rounds. */
-function touchEdge(
-  ctx: ApplyContext,
-  edge: EdgeNode,
-  eventIds: string[],
-  options: { counted?: boolean } = {},
-): number {
-  let touched = ctx.touched.get(edge.id);
-  if (!touched) {
-    touched = new Set<string>();
-    ctx.touched.set(edge.id, touched);
-  }
-  let gained = 0;
-  for (const eventId of eventIds) {
-    if (touched.has(eventId)) continue;
-    touched.add(eventId);
-    if (options.counted) continue;
-    edge.weight = (edge.weight ?? 1) + 1;
-    edge.last_event_id = eventId;
-    gained++;
-  }
-  return gained;
+/**
+ * A caption never repeats the caption of one of its endpoints: the endpoints supply
+ * subject and object. The author ("Me") is exempt — "me" is an ordinary word in prose.
+ * Short captions are exempt too, because they collide with ordinary words.
+ */
+function namesEndpoint(caption: string, entity: EntityNode): EntityNode | null {
+  if (entity.id === 'ent_me') return null;
+  const wanted = normalizeCaption(entity.caption);
+  if (wanted.length < 3) return null;
+  const words = ` ${normalizeCaption(caption)} `;
+  return words.includes(` ${wanted} `) ? entity : null;
 }
 
 function describeEdge(ctx: ApplyContext, edge: EdgeNode): string {
@@ -924,6 +1055,7 @@ function log(
   reason?: string,
 ): void {
   const entry: ChangelogEntry = {
+    v: 2,
     seq: ctx.changelog.length + 1,
     at: ctx.now(),
     round: ctx.round,
@@ -946,6 +1078,12 @@ function cloneContext(ctx: ApplyContext): ApplyContext {
       event_ids: [...entry.event_ids],
     })),
     touched: new Map([...ctx.touched].map(([id, set]) => [id, new Set(set)])),
+    edges: new Map(
+      [...ctx.edges].map(([id, state]) => [
+        id,
+        { ...state, evidence: new Set(state.evidence) },
+      ]),
+    ),
   };
 }
 

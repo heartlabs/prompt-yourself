@@ -13,6 +13,11 @@ export type EntityNode = {
   description: string;
 };
 
+/**
+ * An edge as the browser shows it. Only `caption`, `endpoints`, `expectation` and `expiry`
+ * are stored in `graph.jsonl`; everything below the dashes is derived from the changelog
+ * at load, exactly as the compiler derives it.
+ */
 export type EdgeNode = {
   type: 'edge';
   id: string;
@@ -20,13 +25,79 @@ export type EdgeNode = {
   to: string;
   caption: string;
   bidirectional: boolean;
+  expectation?: 'durable' | 'temporary';
+  expiry?: string;
+  status: 'current' | 'ended';
+  endedBy?: string;
+  endedOn?: string;
+  /** Size of the evidence set. */
+  weight: number;
+  recency?: string;
+  lastEventId?: string;
+  displayState: DisplayState;
+  /** Convenience mirror of `status === 'ended'`. */
   retired: boolean;
-  retired_by?: string;
-  /** How many journal events have asserted or touched this relationship. */
-  weight?: number;
-  /** Event that touched it last; used for recency sorting. */
-  last_event_id?: string;
 };
+
+export type DisplayState = 'durable' | 'temporary' | 'expired' | 'ended' | 'unmarked';
+
+/** One glyph per state, so a graph can be scanned without reading words. */
+export function stateGlyph(state: DisplayState): string {
+  switch (state) {
+    case 'durable':
+      return '●';
+    case 'temporary':
+      return '◐';
+    case 'expired':
+      return '○';
+    case 'ended':
+      return '✕';
+    default:
+      return '';
+  }
+}
+
+/** Priority used to order relations: how much can be trusted first. */
+export const STATE_ORDER: Record<DisplayState, number> = {
+  durable: 0,
+  temporary: 1,
+  expired: 2,
+  ended: 3,
+  unmarked: 4,
+};
+
+/**
+ * The words a compact list shows. A durable claim needs none: the dot and the colour
+ * say it, and the word only costs space. Dates stay — they carry information.
+ */
+export function stateMeta(edge: EdgeNode): string {
+  switch (edge.displayState) {
+    case 'temporary':
+      return edge.expiry ? `temporary until ${edge.expiry}` : 'temporary';
+    case 'expired':
+      return 'past expiry';
+    case 'ended':
+      return edge.endedOn ? `ended ${edge.endedOn}` : 'ended';
+    default:
+      return '';
+  }
+}
+
+/** What a reader sees for an edge. Derived at load, never stored. */
+export function displayLabel(edge: EdgeNode): string {
+  switch (edge.displayState) {
+    case 'ended':
+      return edge.endedOn ? `ended ${edge.endedOn}` : 'ended';
+    case 'temporary':
+      return edge.expiry ? `temporary until ${edge.expiry}` : 'temporary';
+    case 'expired':
+      return 'past expiry';
+    case 'durable':
+      return 'durable';
+    default:
+      return '';
+  }
+}
 
 export type GraphRecord = EventNode | EntityNode | EdgeNode;
 export type NodeRecord = EventNode | EntityNode;
@@ -69,7 +140,7 @@ export type Payload = {
   changelog: ChangelogEntry[];
   report: {
     entries_compiled?: number;
-    counts?: { events: number; entities: number; edges: number; retired_edges: number };
+    counts?: { events: number; entities: number; edges: number; ended_edges: number; revived_edges: number };
     duration_ms?: number;
     model?: string;
     refusals?: Refusal[];

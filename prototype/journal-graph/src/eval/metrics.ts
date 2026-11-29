@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { legacyNormalizeCaption, normalizeCaption } from '../compile/ids.ts';
+import { foldEdgeStates } from '../compile/state.ts';
 
 export type Metrics = {
   dir: string;
@@ -102,6 +103,15 @@ export async function computeMetrics(dir: string): Promise<Metrics> {
     if (edge.caption === 'builds' && edge.from?.startsWith('ev_') && !edge.retired) {
       buildsByEvent.add(edge.from);
     }
+  }
+
+  // Status and weight are derived: the stored edge carries neither.
+  const states = foldEdgeStates(changelog);
+  for (const edge of edges) {
+    const state = states.get(edge.id);
+    edge.weight = state?.evidence.size ?? 0;
+    edge.retired = state?.status === 'ended';
+    edge.retired_by = state?.endedBy;
   }
 
   const opCounts: Record<string, number> = {};

@@ -30,7 +30,13 @@ export type CompileReport = {
   out_dir: string;
   files_scanned: number;
   entries_compiled: number;
-  counts: { events: number; entities: number; edges: number; retired_edges: number };
+  counts: {
+    events: number;
+    entities: number;
+    edges: number;
+    ended_edges: number;
+    revived_edges: number;
+  };
   llm: LlmStats;
   dates: DateReport[];
   skipped: { path: string; reason: string }[];

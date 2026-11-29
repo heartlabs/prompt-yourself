@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { GraphIndex } from './App.tsx';
-import { isEvent } from './types.ts';
+import { STATE_ORDER, isEvent, stateGlyph } from './types.ts';
 import type { ChangelogEntry, EdgeNode, EntityNode, EventNode, NodeRecord } from './types.ts';
 
 type Props = {
@@ -14,6 +14,8 @@ type Props = {
 
 type EdgeWith<T> = { edge: EdgeNode; other: T };
 
+
+
 export function Details({ node, index, changelog, showRetired, onSelect }: Props) {
   const incident = useMemo(
     () => (index.incident.get(node.id) ?? []).filter((edge) => showRetired || !edge.retired),
@@ -21,7 +23,7 @@ export function Details({ node, index, changelog, showRetired, onSelect }: Props
   );
 
   // History includes mutations of the node itself *and* of any edge touching it,
-  // so both endpoints of a relationship see it being created/changed/retired.
+  // so both endpoints of a relationship see it being created/asserted/ended/revived.
   const history = useMemo(
     () =>
       changelog.filter((entry) => {
@@ -71,7 +73,12 @@ export function Details({ node, index, changelog, showRetired, onSelect }: Props
       const other = index.nodes.get(otherId);
       if (other && !isEvent(other)) out.push({ edge, other });
     }
-    return out;
+    // Trust first (durable, temporary, past expiry, ended, unmarked), then weight.
+    return out.sort(
+      (a, b) =>
+        STATE_ORDER[a.edge.displayState] - STATE_ORDER[b.edge.displayState] ||
+        b.edge.weight - a.edge.weight,
+    );
   }, [incident, index, entity]);
 
   return (
@@ -121,19 +128,20 @@ export function Details({ node, index, changelog, showRetired, onSelect }: Props
             <ul className="link-list">
               {relations.map(({ edge, other }) => {
                 const outgoing = edge.from === entity?.id;
-                const lastEvent = edge.last_event_id ? index.nodes.get(edge.last_event_id) : undefined;
+                const lastEvent = edge.lastEventId ? index.nodes.get(edge.lastEventId) : undefined;
                 const last = lastEvent && isEvent(lastEvent) ? lastEvent.datestamp : '';
                 return (
                   <li key={edge.id}>
-                    <button onClick={() => onSelect(other.id)}>
-                      <span className="rel">{outgoing ? '→' : '←'} {edge.caption}</span>
-                      <span>{other.caption}</span>
+                    <button onClick={() => onSelect(edge.id)} title="open the edge view">
+                      <span className={`rel state-${edge.displayState}`}>{outgoing ? '→' : '←'}</span>
+                      <span className={`caption state-${edge.displayState}`}>{edge.caption}</span>
+                      <span className="muted">{other.caption}</span>
                       <span className="rel muted">
-                        w{edge.weight ?? 1}
+                        w{edge.weight ?? 0}
                         {last ? ` · ${last}` : ''}
                       </span>
-                      {edge.bidirectional ? <span className="rel">⇄</span> : null}
-                      {edge.retired ? <span className="rel muted">retired</span> : null}
+                      {edge.bidirectional ? <span className="rel muted">⇄</span> : null}
+                      <span className={`dot state-${edge.displayState}`}>{stateGlyph(edge.displayState)}</span>
                     </button>
                   </li>
                 );
@@ -238,25 +246,32 @@ function describe(entry: ChangelogEntry, index: GraphIndex): string {
       return `"${clip(before.description, 40)}" → "${clip(after.description, 40)}"`;
     case 'edge.create':
       return `${name(after.from)} --${clip(after.caption, 24)}--> ${name(after.to)}`;
-    case 'edge.update_caption': {
-      const edge = index.edgeById.get(entry.target.id);
-      const parts: string[] = [];
-      if ('caption' in after) parts.push(`"${clip(before.caption, 40)}" → "${clip(after.caption, 40)}"`);
-      if ('bidirectional' in after) parts.push(`bidirectional ${String(before.bidirectional)} → ${String(after.bidirectional)}`);
-      const endpoints = edge ? `${name(edge.from)} ↔ ${name(edge.to)}` : entry.target.id;
-      return `${endpoints}: ${parts.join(', ')}`;
-    }
-    case 'edge.retire': {
+    case 'edge.assert':
+    case 'edge.reinforce': {
       const edge = index.edgeById.get(entry.target.id);
       return edge
-        ? `removed ${name(edge.from)} --${clip(edge.caption, 30)}--> ${name(edge.to)}`
-        : `removed edge ${entry.target.id}`;
+        ? `asserted ${name(edge.from)} --${clip(edge.caption, 30)}--> ${name(edge.to)}`
+        : `asserted edge ${entry.target.id}`;
+    }
+    case 'edge.expectation': {
+      const edge = index.edgeById.get(entry.target.id);
+      const marker = (value: unknown) => (value ? String(value) : 'no expectation');
+      return `${edge ? name(edge.from) + ' --' + clip(edge.caption, 24) + '--> ' + name(edge.to) : entry.target.id}: ` +
+        `${marker(before.expectation)} → ${marker(after.expectation)}` +
+        (after.expiry ? ` until ${String(after.expiry)}` : '');
+    }
+    case 'edge.retire':
+    case 'edge.end': {
+      const edge = index.edgeById.get(entry.target.id);
+      return edge
+        ? `ended ${name(edge.from)} --${clip(edge.caption, 30)}--> ${name(edge.to)}`
+        : `ended edge ${entry.target.id}`;
     }
     case 'edge.revive': {
       const edge = index.edgeById.get(entry.target.id);
       return edge
-        ? `restored ${name(edge.from)} --${clip(edge.caption, 30)}--> ${name(edge.to)}`
-        : `restored edge ${entry.target.id}`;
+        ? `revived ${name(edge.from)} --${clip(edge.caption, 30)}--> ${name(edge.to)}`
+        : `revived edge ${entry.target.id}`;
     }
     case 'event.create':
       return 'event recorded';

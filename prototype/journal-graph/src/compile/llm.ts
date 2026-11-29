@@ -13,6 +13,24 @@ export class AbortCompile extends Error {
 
 class RetryableTransport extends Error {}
 
+/**
+ * A truncated answer is unusable by definition, never a shape error to guess at.
+ * Returns the error message when the provider stopped at the token limit.
+ */
+export function truncationMessage(options: {
+  finishReason: string | undefined;
+  maxTokens: number;
+  completionTokens: number | undefined;
+  label: string;
+}): string | null {
+  if (options.finishReason !== 'length') return null;
+  return (
+    `LLM call "${options.label}" hit max_tokens=${options.maxTokens} and the answer was truncated ` +
+    `(${options.completionTokens ?? '?'} completion tokens). Truncated output is discarded, not retried: ` +
+    `raise maxTokens for this call or send less input.`
+  );
+}
+
 export type LlmStats = {
   calls: number;
   cached: number;
@@ -228,9 +246,15 @@ export class ChatClient {
 
     const choice = payload.choices?.[0];
     const content = choice?.message?.content ?? '';
-    if (choice?.finish_reason === 'length') {
-      this.log(`  warning: output truncated by max_tokens (${call.label})`);
-    }
+    // A truncated answer is not "a model that wrote something odd": it is unusable by
+    // definition, and silently validating it hides the real cause. Fail with a name.
+    const truncated = truncationMessage({
+      finishReason: choice?.finish_reason,
+      maxTokens,
+      completionTokens: payload.usage?.completion_tokens,
+      label: call.label,
+    });
+    if (truncated) throw new AbortCompile(truncated);
 
     return content;
   }

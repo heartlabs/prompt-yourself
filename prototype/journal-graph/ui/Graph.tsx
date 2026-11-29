@@ -1,9 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GraphIndex } from './App.tsx';
-import { isEvent } from './types.ts';
-import type { EdgeNode, NodeRecord } from './types.ts';
+import { STATE_ORDER, isEvent, stateGlyph, stateMeta } from './types.ts';
+import type { DisplayState, EdgeNode, NodeRecord } from './types.ts';
 
 const PAGE_SIZE = 15;
+
+/** Arrow colour follows the state. Bundles take their best (most trustworthy) state. */
+function markerFor(edges: EdgeNode[]): string {
+  const state = bestState(edges);
+  return state === 'unmarked' ? 'url(#arrow)' : `url(#arrow-${state})`;
+}
+
+function bestState(edges: EdgeNode[]): EdgeNode['displayState'] {
+  return (
+    [...edges]
+      .map((edge) => edge.displayState)
+      .sort((a, b) => STATE_ORDER[a] - STATE_ORDER[b])[0] ?? 'unmarked'
+  );
+}
 
 const W = 1100;
 const MIN_H = 620;
@@ -55,13 +69,16 @@ type Instance = {
   edges: EdgeNode[];
 };
 
-type Row = { glyph: string; lines: string[]; meta: string; height: number };
+type Row = { edgeId: string; glyph: string; state: DisplayState; lines: string[]; meta: string; height: number };
 
 type Card = { width: number; height: number; rows: Row[] };
 
 type Props = {
   index: GraphIndex;
-  selected: NodeRecord;
+  /** The centered node, or null when an edge is selected on its own. */
+  selected: NodeRecord | null;
+  /** Set when the selection is an edge: the graph shows only its two entities. */
+  selectedEdge: EdgeNode | null;
   showRetired: boolean;
   hideEvents: boolean;
   onSelect: (id: string) => void;
@@ -138,13 +155,23 @@ function measureCard(edges: EdgeNode[], centerId: string, index: GraphIndex): Ca
   );
   const maxChars = Math.max(12, Math.floor((width - CARD_PAD * 2 - CARD_ARROW) / CARD_CHAR));
 
-  const rows = edges.map((edge) => {
+  const ordered = [...edges].sort(
+    (a, b) => STATE_ORDER[a.displayState] - STATE_ORDER[b.displayState] || b.weight - a.weight,
+  );
+  const rows = ordered.map((edge) => {
     const lines = wrap(edge.caption, maxChars);
-    const lastEvent = edge.last_event_id ? index.nodes.get(edge.last_event_id) : undefined;
+    const lastEvent = edge.lastEventId ? index.nodes.get(edge.lastEventId) : undefined;
     const date = lastEvent && isEvent(lastEvent) ? lastEvent.datestamp : '';
-    const meta = [`w${edge.weight ?? 1}`, date, edge.retired ? 'retired' : ''].filter(Boolean).join(' · ');
+    const meta = [`w${edge.weight ?? 0}`, date, stateMeta(edge)].filter(Boolean).join(' · ');
     const glyph = edge.bidirectional ? '↔' : edge.from === centerId ? '→' : '←';
-    return { glyph, lines, meta, height: lines.length * CARD_LINE + CARD_META_LINE };
+    return {
+      edgeId: edge.id,
+      glyph,
+      state: edge.displayState,
+      lines,
+      meta,
+      height: lines.length * CARD_LINE + CARD_META_LINE,
+    };
   });
 
   const height =
@@ -169,7 +196,7 @@ function anchor(from: Placed, to: Placed, pad: number): { x: number; y: number }
   return { x: from.x + ux * t, y: from.y + uy * t };
 }
 
-export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Props) {
+export function Graph({ index, selected, selectedEdge, showRetired, hideEvents, onSelect }: Props) {
   const [pages, setPages] = useState<Record<Side, number>>({ left: 0, right: 0 });
   /** Instance key of the bundle whose pair view is open; null = normal graph. */
   const [focused, setFocused] = useState<string | null>(null);
@@ -177,7 +204,7 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
   useEffect(() => {
     setPages({ left: 0, right: 0 });
     setFocused(null);
-  }, [selected.id]);
+  }, [selected?.id, selectedEdge?.id]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -188,6 +215,38 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
   }, []);
 
   const layout = useMemo(() => {
+    // An edge selected on its own: only its two entities and the edge itself.
+    if (selectedEdge) {
+      const from = index.nodes.get(selectedEdge.from);
+      const to = index.nodes.get(selectedEdge.to);
+      if (from && to) {
+        const card = measureCard([selectedEdge], selectedEdge.from, index);
+        const height = Math.max(MIN_H, card.height + 240);
+        return {
+          mode: 'edge' as const,
+          width: FOCUS_W,
+          height,
+          center: { ...measure(from, true), x: FOCUS_MARGIN, y: height / 2 },
+          neighbour: { ...measure(to, false), x: FOCUS_W - FOCUS_MARGIN, y: height / 2 },
+          card: { ...card, x: FOCUS_W / 2 - card.width / 2, y: height / 2 - card.height / 2 },
+          edge: selectedEdge,
+        };
+      }
+    }
+    if (!selected) {
+      const blank = { node: { type: 'entity', id: '', caption: '', description: '' } as NodeRecord, width: 0, height: 0, lines: [] as string[], x: CX, y: MIN_H / 2 };
+      return {
+        mode: 'browse' as const,
+        center: blank,
+        placements: [],
+        height: MIN_H,
+        width: W,
+        neighborCount: 0,
+        relationCount: 0,
+        totals: { left: 0, right: 0 },
+      };
+    }
+
     const incident = (index.incident.get(selected.id) ?? []).filter((edge) => {
       if (!showRetired && edge.retired) return false;
       if (hideEvents) {
@@ -252,10 +311,18 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
     const bySide: Record<Side, Instance[]> = { left: [], right: [] };
     for (const instance of instanceMap.values()) bySide[instance.side].push(instance);
 
-    // Most recently touched relation first; ties alphabetical.
+    // Trust first (durable … unmarked), then weight, then recency, then alphabetical.
     const recency = (instance: Instance) =>
       Math.max(0, ...instance.edges.map((edge) => index.edgeLastSeq.get(edge.id) ?? 0));
+    const stateOf = (instance: Instance) =>
+      Math.min(...instance.edges.map((edge) => STATE_ORDER[edge.displayState]));
+    const weightOf = (instance: Instance) =>
+      Math.max(0, ...instance.edges.map((edge) => edge.weight ?? 0));
     const compare = (a: Instance, b: Instance) => {
+      const byState = stateOf(a) - stateOf(b);
+      if (byState !== 0) return byState;
+      const byWeight = weightOf(b) - weightOf(a);
+      if (byWeight !== 0) return byWeight;
       const delta = recency(b) - recency(a);
       if (delta !== 0) return delta;
       const captionA = isEvent(a.node) ? a.node.datestamp : a.node.caption;
@@ -310,7 +377,10 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
       relationCount: incident.length,
       totals,
     };
-  }, [index, selected, showRetired, hideEvents, pages, focused]);
+  }, [index, selected, selectedEdge, showRetired, hideEvents, pages, focused]);
+
+  const placements = layout.mode === 'browse' ? layout.placements : [];
+  const totals = layout.mode === 'browse' ? layout.totals : { left: 0, right: 0 };
 
   return (
     <div className="graph-wrap">
@@ -327,42 +397,69 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
           <marker id="arrow-retired" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" className="arrowhead-retired" />
           </marker>
+          {(['durable', 'temporary', 'expired', 'ended'] as const).map((state) => (
+            <marker
+              key={state}
+              id={`arrow-${state}`}
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" className={`arrowhead-${state}`} />
+            </marker>
+          ))}
         </defs>
 
-        {layout.mode === 'focus' ? (
+        {layout.mode === 'edge' ? (
           <>
             <BundleLine
-              edges={layout.instance.edges}
-              centerId={selected.id}
+              edges={[layout.edge]}
+              centerId={layout.edge.from}
               from={layout.center}
               to={layout.neighbour}
             />
-            <RelationCard card={layout.card} />
+            <RelationCard card={layout.card} onSelect={onSelect} />
+            <Node entry={layout.center} isCenter onSelect={onSelect} />
+            <Node entry={layout.neighbour} isCenter={false} onSelect={onSelect} />
+          </>
+        ) : layout.mode === 'focus' ? (
+          <>
+            <BundleLine
+              edges={layout.instance.edges}
+              centerId={selected?.id ?? ''}
+              from={layout.center}
+              to={layout.neighbour}
+            />
+            <RelationCard card={layout.card} onSelect={onSelect} />
             <Node entry={layout.center} isCenter onSelect={onSelect} />
             <Node entry={layout.neighbour} isCenter={false} onSelect={onSelect} />
           </>
         ) : (
           <>
-            {layout.placements.map((placement) =>
+            {placements.map((placement) =>
               placement.instance.edges.length === 1 ? (
                 <Edge
                   key={placement.instance.key}
                   edge={placement.instance.edges[0]!}
                   from={layout.center}
                   to={placement.box}
+                  onSelect={onSelect}
                 />
               ) : (
                 <BundleBadge
                   key={placement.instance.key}
                   edges={placement.instance.edges}
-                  centerId={selected.id}
+                  centerId={selected?.id ?? ''}
                   from={layout.center}
                   to={placement.box}
                   onOpen={() => setFocused(placement.instance.key)}
                 />
               ),
             )}
-            {layout.placements.map((placement) => (
+            {placements.map((placement) => (
               <Node
                 key={placement.instance.key}
                 entry={placement.box}
@@ -381,6 +478,14 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
         </button>
       ) : null}
 
+      <div className="graph-legend">
+        <span className="state-durable">● durable</span>
+        <span className="state-temporary">◐ temporary</span>
+        <span className="state-expired">○ past expiry</span>
+        <span className="state-ended">✕ ended</span>
+        <span>no glyph · no expectation</span>
+      </div>
+
       <div className="graph-hint">
         {layout.mode === 'focus' ? (
           <>
@@ -391,7 +496,7 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
         ) : (
           <>
             click a neighbour to center it · {layout.neighborCount} neighbours · {layout.relationCount} relations
-            {layout.placements.some((placement) => placement.instance.edges.length > 1)
+            {placements.some((placement) => placement.instance.edges.length > 1)
               ? ' · ×N opens all relations'
               : ''}
           </>
@@ -400,12 +505,12 @@ export function Graph({ index, selected, showRetired, hideEvents, onSelect }: Pr
 
       {layout.mode === 'browse'
         ? (['left', 'right'] as Side[]).map((side) =>
-            layout.totals[side] > PAGE_SIZE ? (
+            totals[side] > PAGE_SIZE ? (
               <Pager
                 key={side}
                 side={side}
-                page={Math.min(pages[side], Math.max(Math.ceil(layout.totals[side] / PAGE_SIZE) - 1, 0))}
-                total={layout.totals[side]}
+                page={Math.min(pages[side], Math.max(Math.ceil(totals[side] / PAGE_SIZE) - 1, 0))}
+                total={totals[side]}
                 onChange={(page) => setPages((previous) => ({ ...previous, [side]: page }))}
               />
             ) : null,
@@ -444,17 +549,30 @@ function Pager({
   );
 }
 
-/** One relation: a straight line with its caption at the midpoint. */
-function Edge({ edge, from, to }: { edge: EdgeNode; from: Placed; to: Placed }) {
+/** One relation: a straight line with its caption and state glyph at the midpoint. */
+function Edge({
+  edge,
+  from,
+  to,
+  onSelect,
+}: {
+  edge: EdgeNode;
+  from: Placed;
+  to: Placed;
+  onSelect: (id: string) => void;
+}) {
   const start = anchor(from, to, 4);
   const end = anchor(to, from, 4);
   const retired = edge.retired;
-  const marker = retired ? 'url(#arrow-retired)' : 'url(#arrow)';
+  const marker = markerFor([edge]);
   const midX = (start.x + end.x) / 2;
   const midY = (start.y + end.y) / 2;
 
   return (
-    <g className={`edge ${retired ? 'retired' : ''}`}>
+    <g className={`edge ${retired ? 'retired' : ''} state-${edge.displayState}`}>
+      <title>
+        {`${edge.caption} · ${stateMeta(edge) || 'no expectation declared'} · click for the edge view`}
+      </title>
       <line
         x1={start.x}
         y1={start.y}
@@ -462,9 +580,10 @@ function Edge({ edge, from, to }: { edge: EdgeNode; from: Placed; to: Placed }) 
         y2={end.y}
         markerEnd={marker}
         markerStart={edge.bidirectional ? marker : undefined}
+        onClick={() => onSelect(edge.id)}
       />
-      <text x={midX} y={midY - 6} className="edge-label">
-        {edge.caption}
+      <text x={midX} y={midY - 6} className="edge-label" onClick={() => onSelect(edge.id)}>
+        {[stateGlyph(edge.displayState), edge.caption].filter(Boolean).join(' ')}
       </text>
       {edge.bidirectional ? <text x={midX} y={midY + 14} className="edge-sub">⇄</text> : null}
     </g>
@@ -488,7 +607,7 @@ function BundleBadge({
   const start = anchor(from, to, 4);
   const end = anchor(to, from, 4);
   const retired = edges.every((edge) => edge.retired);
-  const marker = retired ? 'url(#arrow-retired)' : 'url(#arrow)';
+  const marker = markerFor(edges);
   const outgoing = edges.some((edge) => edge.from === centerId && !edge.bidirectional);
   const incoming = edges.some((edge) => edge.to === centerId && !edge.bidirectional);
   const mutual = edges.some((edge) => edge.bidirectional);
@@ -498,7 +617,7 @@ function BundleBadge({
   const width = 22 + label.length * 7;
 
   return (
-    <g className={`edge bundle ${retired ? 'retired' : ''}`}>
+    <g className={`edge bundle ${retired ? 'retired' : ''} state-${bestState(edges)}`}>
       <line
         x1={start.x}
         y1={start.y}
@@ -533,13 +652,13 @@ function BundleLine({
   const start = anchor(from, to, 4);
   const end = anchor(to, from, 4);
   const retired = edges.every((edge) => edge.retired);
-  const marker = retired ? 'url(#arrow-retired)' : 'url(#arrow)';
+  const marker = markerFor(edges);
   const outgoing = edges.some((edge) => edge.from === centerId && !edge.bidirectional);
   const incoming = edges.some((edge) => edge.to === centerId && !edge.bidirectional);
   const mutual = edges.some((edge) => edge.bidirectional);
 
   return (
-    <g className={`edge bundle ${retired ? 'retired' : ''}`}>
+    <g className={`edge bundle ${retired ? 'retired' : ''} state-${bestState(edges)}`}>
       <line
         x1={start.x}
         y1={start.y}
@@ -552,7 +671,13 @@ function BundleLine({
   );
 }
 
-function RelationCard({ card }: { card: Card & { x: number; y: number } }) {
+function RelationCard({
+  card,
+  onSelect,
+}: {
+  card: Card & { x: number; y: number };
+  onSelect: (id: string) => void;
+}) {
   let top = CARD_PAD;
   const rows = card.rows.map((row) => {
     const rowTop = top;
@@ -564,7 +689,9 @@ function RelationCard({ card }: { card: Card & { x: number; y: number } }) {
     <g className="rel-card" transform={`translate(${card.x}, ${card.y})`}>
       <rect width={card.width} height={card.height} rx={12} />
       {rows.map((row, index) => (
-        <g key={index}>
+        <g key={index} className={`state-${row.state}`} onClick={() => onSelect(row.edgeId)}>
+          <title>{`${row.meta || 'relation'} · click for the edge view`}</title>
+          <rect x={0} y={row.top - 4} width={card.width} height={row.height + 6} className="rel-hit" />
           <text x={CARD_PAD} y={row.top + CARD_FONT} className="rel-arrow">
             {row.glyph}
           </text>
@@ -583,7 +710,7 @@ function RelationCard({ card }: { card: Card & { x: number; y: number } }) {
             y={row.top + CARD_FONT + row.lines.length * CARD_LINE}
             className="rel-meta"
           >
-            {row.meta}
+            {[stateGlyph(row.state), row.meta].filter(Boolean).join(' ')}
           </text>
         </g>
       ))}

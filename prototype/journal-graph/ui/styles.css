@@ -180,7 +180,7 @@ button {
 .edge line { stroke: #3d4a5c; stroke-width: 1.4; }
 .edge.retired line { stroke-dasharray: 4 4; opacity: 0.5; }
 .edge-label {
-  fill: #93a2b6;
+  fill: currentColor;
   font-size: 11px;
   text-anchor: middle;
   paint-order: stroke;
@@ -188,7 +188,7 @@ button {
   stroke-width: 5px;
   cursor: pointer;
 }
-.edge-sub { fill: var(--muted); font-size: 10px; text-anchor: middle; }
+.edge-sub { fill: currentColor; opacity: 0.75; font-size: 10px; text-anchor: middle; }
 .edge.bundle line { stroke-width: 2; }
 
 /* count badge for several relations between the same pair; click = full list */
@@ -203,9 +203,9 @@ button {
   stroke: var(--line);
   stroke-width: 1;
 }
-.rel-arrow { fill: #93a2b6; font-size: 11px; }
-.rel-caption { fill: var(--text); font-size: 11px; }
-.rel-meta { fill: var(--muted); font-size: 9.5px; }
+.rel-arrow { fill: currentColor; font-size: 11px; }
+.rel-caption { fill: currentColor; font-size: 11px; }
+.rel-meta { fill: currentColor; opacity: 0.75; font-size: 9.5px; }
 
 .focus-back {
   position: absolute;
@@ -220,6 +220,10 @@ button {
 }
 .focus-back:hover { color: var(--text); border-color: var(--text); }
 .arrowhead { fill: #5b6b80; }
+.arrowhead-durable { fill: #7bd88f; }
+.arrowhead-temporary { fill: #e0b25a; }
+.arrowhead-expired { fill: #9aa3b0; }
+.arrowhead-ended { fill: #d9737a; }
 .arrowhead-retired { fill: #45525f; }
 
 /* details */
@@ -257,6 +261,16 @@ h3 {
   line-height: 1.4;
 }
 .link-list button:hover { background: var(--panel-2); }
+.link-list .caption { flex: none; }
+.link-list .dot { flex: none; width: 12px; text-align: right; font-size: 10px; line-height: 1; }
+/* Scoped, so the state colour beats `.rel`'s accent by specificity and not by file order. */
+.link-list .state-durable, .link-list .dot.state-durable { color: #7bd88f; }
+.link-list .state-temporary, .link-list .dot.state-temporary { color: #e0b25a; }
+.link-list .state-expired, .link-list .dot.state-expired { color: #9aa3b0; }
+.link-list .state-ended, .link-list .dot.state-ended { color: #d9737a; }
+.link-list .state-unmarked { color: var(--text); }
+.link-list .dot.state-unmarked { color: transparent; }
+.link-list .caption.state-ended { text-decoration: line-through; opacity: 0.8; }
 .when { color: var(--muted); font-size: 11px; flex: none; }
 .rel { color: var(--accent); font-size: 11px; flex: none; }
 
@@ -403,3 +417,53 @@ h3 {
 .bar-track { flex: 1; height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
 .bar-fill { display: block; height: 100%; background: var(--entity); opacity: 0.7; }
 .bar-value { width: 28px; text-align: right; color: var(--muted); }
+
+/* ---------- edge states: one colour per state, the same everywhere ---------- */
+
+.state-durable { color: #7bd88f; }
+.state-temporary { color: #e0b25a; }
+.state-expired { color: #9aa3b0; }
+.state-ended { color: #d9737a; }
+.state-unmarked { color: #93a2b6; }
+
+.edge.state-durable line { stroke: #7bd88f; }
+.edge.state-temporary line { stroke: #e0b25a; stroke-dasharray: 5 4; }
+.edge.state-expired line { stroke: #9aa3b0; stroke-dasharray: 2 5; }
+.edge.state-ended line { stroke: #d9737a; stroke-dasharray: 6 4; opacity: 0.75; }
+.edge.state-ended .edge-label { text-decoration: line-through; }
+
+.edge-label, .edge line { cursor: pointer; }
+.rel-card g { cursor: pointer; }
+.rel-hit { fill: transparent; }
+.rel-card g:hover .rel-caption { fill: var(--accent); }
+.rel-card g.state-durable .rel-caption, .rel-card g.state-durable .rel-meta, .rel-card g.state-durable .rel-arrow { fill: #7bd88f; }
+.rel-card g.state-temporary .rel-caption, .rel-card g.state-temporary .rel-meta, .rel-card g.state-temporary .rel-arrow { fill: #e0b25a; }
+.rel-card g.state-expired .rel-caption, .rel-card g.state-expired .rel-meta, .rel-card g.state-expired .rel-arrow { fill: #9aa3b0; }
+.rel-card g.state-ended .rel-caption, .rel-card g.state-ended .rel-meta, .rel-card g.state-ended .rel-arrow { fill: #d9737a; }
+.rel-card g.state-ended .rel-caption { text-decoration: line-through; }
+
+.edge-endpoints { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; font-size: 12px; }
+.edge-endpoints button { color: var(--entity); }
+.edge-connector { font-size: 13px; }
+
+.state-chip {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  margin: 4px 0 2px;
+}
+
+.facts { display: grid; grid-template-columns: 84px 1fr; gap: 3px 10px; font-size: 11.5px; margin: 10px 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+
+.small { font-size: 11px; }
+.event-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.event-row { display: flex; gap: 8px; width: 100%; text-align: left; }
+.event-date { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.event-text { font-size: 11.5px; line-height: 1.4; }
+
+.graph-legend { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); }
+.graph-legend span { display: inline-flex; gap: 3px; align-items: center; }

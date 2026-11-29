@@ -22,12 +22,13 @@ export type EdgeNode = {
   to: string;
   caption: string;
   bidirectional: boolean;
-  retired: boolean;
-  retired_by?: string;
-  /** How many journal events have asserted or touched this relationship. */
-  weight: number;
-  /** Event that touched it last; the date is derived from it. */
-  last_event_id?: string;
+  /**
+   * How long the claim is expected to hold. Absent when no expectation is declared.
+   * `temporary` always carries an expiry; status is never stored here.
+   */
+  expectation?: 'durable' | 'temporary';
+  /** Date after which a `temporary` claim is labelled as probably untrue. */
+  expiry?: string;
 };
 
 export type GraphRecord = EventNode | EntityNode | EdgeNode;
@@ -58,10 +59,6 @@ export class GraphStore {
     };
     this.events.set(id, node);
     return node;
-  }
-
-  activeEdges(): EdgeNode[] {
-    return [...this.edges.values()].filter((edge) => !edge.retired);
   }
 
   findEntityByCaption(caption: string): EntityNode | undefined {
@@ -106,8 +103,17 @@ export class GraphStore {
       } else if (record.type === 'entity') {
         store.entities.set(record.id, record);
       } else {
-        const edge = record as EdgeNode;
-        if (typeof edge.weight !== 'number') edge.weight = 1;
+        const edge = record as EdgeNode & {
+          retired?: unknown;
+          retired_by?: unknown;
+          weight?: unknown;
+          last_event_id?: unknown;
+        };
+        // Legacy artifacts stored status and counts on the edge; they are derived now.
+        delete edge.retired;
+        delete edge.retired_by;
+        delete edge.weight;
+        delete edge.last_event_id;
         store.edges.set(record.id, edge);
       }
     }

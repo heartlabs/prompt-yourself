@@ -4,7 +4,9 @@ import { isEdge, isEntity, isEvent } from './types.ts';
 import { Graph } from './Graph.tsx';
 import { Search } from './Search.tsx';
 import { Details } from './Details.tsx';
+import { EdgeDetails } from './EdgeDetails.tsx';
 import { Stats } from './Stats.tsx';
+import { foldEdgeStates, viewEdge } from '../src/compile/state.ts';
 
 export type GraphIndex = {
   nodes: Map<string, NodeRecord>;
@@ -16,15 +18,33 @@ export type GraphIndex = {
   edgeLastSeq: Map<string, number>;
   entryByDate: Map<string, Entry>;
   entries: Entry[];
+  /** edge id -> event ids that asserted it, in log order (the evidence set). */
+  evidenceByEdge: Map<string, string[]>;
 };
 
 function buildIndex(payload: Payload | null): GraphIndex {
   const nodes = new Map<string, NodeRecord>();
-  const edges: EdgeNode[] = [];
+  const rawEdges: EdgeNode[] = [];
   for (const record of payload?.records ?? []) {
-    if (isEdge(record)) edges.push(record);
+    if (isEdge(record)) rawEdges.push(record);
     else nodes.set(record.id, record);
   }
+  // Status, weight, recency and display state are not stored in graph.jsonl: they are
+  // folded from the changelog here, the same way the compiler folds them.
+  const changelogEntries = payload?.changelog ?? [];
+  const datestampOf = (eventId: string) => {
+    const node = nodes.get(eventId);
+    return node && isEvent(node) ? node.datestamp : undefined;
+  };
+  const today = [...nodes.values()].reduce(
+    (latest, node) => (isEvent(node) && node.datestamp > latest ? node.datestamp : latest),
+    '',
+  );
+  const states = foldEdgeStates(changelogEntries, datestampOf);
+  const edges: EdgeNode[] = rawEdges.map((edge) => {
+    const view = viewEdge(edge, states.get(edge.id), datestampOf, today);
+    return { ...view, retired: view.status === 'ended' };
+  });
   const incident = new Map<string, EdgeNode[]>();
   for (const edge of edges) {
     for (const id of [edge.from, edge.to]) {
@@ -48,11 +68,20 @@ function buildIndex(payload: Payload | null): GraphIndex {
     lastSeq.set(edge.to, Math.max(lastSeq.get(edge.to) ?? 0, seq));
   }
 
+  // The edge's own evidence: every event that asserted it, in the order it was recorded.
+  const evidenceByEdge = new Map<string, string[]>();
+  const ASSERTS = new Set(['edge.create', 'edge.assert', 'edge.reinforce', 'edge.revive']);
+  for (const entry of changelog) {
+    if (entry.target.kind !== 'edge' || !ASSERTS.has(entry.op)) continue;
+    const list = evidenceByEdge.get(entry.target.id) ?? [];
+    for (const id of entry.event_ids) if (!list.includes(id)) list.push(id);
+    evidenceByEdge.set(entry.target.id, list);
+  }
+
   const edgeLastSeq = new Map<string, number>();
   for (const edge of edges) {
-    edgeLastSeq.set(edge.id, edge.last_event_id ? lastSeq.get(edge.last_event_id) ?? 0 : 0);
+    edgeLastSeq.set(edge.id, edge.lastEventId ? lastSeq.get(edge.lastEventId) ?? 0 : 0);
   }
-  // Older graphs have no last_event_id: fall back to the changelog's event ids.
   for (const entry of changelog) {
     if (entry.target.kind !== 'edge') continue;
     let seq = 0;
@@ -70,6 +99,7 @@ function buildIndex(payload: Payload | null): GraphIndex {
     edgeLastSeq,
     entryByDate: new Map(entries.map((entry) => [entry.date, entry])),
     entries,
+    evidenceByEdge,
   };
 }
 
@@ -105,11 +135,12 @@ export default function App() {
 
   const index = useMemo(() => buildIndex(payload), [payload]);
   const selectedId = trail.at(-1) ?? null;
-  const selected = selectedId ? index.nodes.get(selectedId) ?? null : null;
+  const selectedEdge = selectedId ? index.edgeById.get(selectedId) ?? null : null;
+  const selected = selectedId && !selectedEdge ? index.nodes.get(selectedId) ?? null : null;
 
   /** reset=true = a pick in the left navigation; false = walking the graph. */
   const navigate = (id: string, reset = false) => {
-    if (!index.nodes.has(id)) return;
+    if (!index.nodes.has(id) && !index.edgeById.has(id)) return;
     const next = reset ? [id] : [...trail, id];
     setTrail(next);
     window.history.pushState({ trail: next } satisfies HistoryState, '');
@@ -164,8 +195,9 @@ export default function App() {
             {counts ? (
               <>
                 <strong>{counts.events}</strong> events · <strong>{counts.entities}</strong> entities ·{' '}
-                <strong>{counts.edges - counts.retired_edges}</strong> edges
-                {counts.retired_edges > 0 ? <span className="muted"> · {counts.retired_edges} retired</span> : null}
+                <strong>{counts.edges - counts.ended_edges}</strong> edges
+                {counts.ended_edges > 0 ? <span className="muted"> · {counts.ended_edges} ended</span> : null}
+                {counts.revived_edges > 0 ? <span className="muted"> · {counts.revived_edges} revived</span> : null}
               </>
             ) : null}
             <span className="muted"> · {index.entries.length} entries</span>
@@ -177,7 +209,7 @@ export default function App() {
             </label>
             <label className="toggle">
               <input type="checkbox" checked={showRetired} onChange={(event) => setShowRetired(event.target.checked)} />
-              show retired
+              show ended
             </label>
           </div>
         </div>
@@ -186,7 +218,19 @@ export default function App() {
           <nav className="breadcrumbs">
             {trail.map((id, position) => {
               const node = index.nodes.get(id);
-              const title = node ? (isEvent(node) ? `Event · ${node.id}` : node.caption) : id;
+              const edge = index.edgeById.get(id);
+              const nameOf = (id: string) => {
+                const target = index.nodes.get(id);
+                if (!target) return id;
+                return isEvent(target) ? `Event · ${target.id}` : target.caption;
+              };
+              const title = edge
+                ? `Edge · ${nameOf(edge.from)} —${edge.caption}→ ${nameOf(edge.to)}`
+                : node
+                  ? isEvent(node)
+                    ? `Event · ${node.id}`
+                    : node.caption
+                  : id;
               return (
                 <span key={`${id}-${position}`} className="crumb">
                   {position > 0 ? <span className="sep">›</span> : null}
@@ -225,10 +269,11 @@ export default function App() {
         </aside>
 
         <section className="panel center">
-          {selected ? (
+          {selected || selectedEdge ? (
             <Graph
               index={index}
               selected={selected}
+              selectedEdge={selectedEdge}
               showRetired={showRetired}
               hideEvents={hideEvents}
               onSelect={(id) => navigate(id)}
@@ -242,21 +287,30 @@ export default function App() {
         </section>
 
         <aside className="panel right">
-          {selected ? (
+          {selected || selectedEdge ? (
             <>
               {trail.length > 1 ? (
                 <button className="back" onClick={back}>
                   ← back
                 </button>
               ) : null}
-              <Details
-                node={selected}
-                index={index}
-                changelog={payload.changelog ?? []}
-                showRetired={showRetired}
-                onSelect={(id) => navigate(id)}
-                strategy={payload.strategy}
-              />
+              {selectedEdge ? (
+                <EdgeDetails
+                  edge={selectedEdge}
+                  index={index}
+                  changelog={payload.changelog ?? []}
+                  onSelect={(id) => navigate(id)}
+                />
+              ) : selected ? (
+                <Details
+                  node={selected}
+                  index={index}
+                  changelog={payload.changelog ?? []}
+                  showRetired={showRetired}
+                  onSelect={(id) => navigate(id)}
+                  strategy={payload.strategy}
+                />
+              ) : null}
             </>
           ) : (
             <div className="empty small">

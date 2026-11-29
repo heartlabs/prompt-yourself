@@ -10,6 +10,8 @@ import {
 } from '../src/compile/apply.ts';
 import type { ApplyContext, ApplyResult, ChangelogEntry } from '../src/compile/apply.ts';
 import type { Mutations } from '../src/compile/model.ts';
+import { foldEdgeStates, viewEdge } from '../src/compile/state.ts';
+import { modelPrompt } from '../src/compile/prompts.ts';
 
 function context(date = '2026-06-04'): ApplyContext {
   return {
@@ -19,6 +21,7 @@ function context(date = '2026-06-04'): ApplyContext {
     round: 0,
     dayEventIds: [],
     touched: new Map(),
+    edges: new Map(),
     now: () => '2026-01-01T00:00:00.000Z',
   };
 }
@@ -31,7 +34,7 @@ function day(ctx: ApplyContext, descriptions: string[]) {
 }
 
 function mutations(partial: Partial<Mutations>): Mutations {
-  return { entities: [], edges: [], retire_edges: [], ...partial };
+  return { entities: [], edges: [], end_edges: [], revive_edges: [], retire_edges: [], ...partial };
 }
 
 /** Agent-authored relationships only; compiler `builds` edges are excluded. */
@@ -41,6 +44,12 @@ function relations(ctx: ApplyContext): EdgeNode[] {
 
 function builds(ctx: ApplyContext): EdgeNode[] {
   return [...ctx.store.edges.values()].filter((edge) => edge.caption === 'builds');
+}
+
+/** Derived status and evidence, folded from the log exactly as the compiler and UI fold it. */
+function stateOf(ctx: ApplyContext, edgeId: string) {
+  const states = foldEdgeStates(ctx.changelog, (id) => ctx.store.events.get(id)?.datestamp);
+  return states.get(edgeId) ?? { status: 'current' as const, evidence: new Set<string>() };
 }
 
 function codes(result: ApplyResult): string[] {
@@ -344,36 +353,23 @@ test('a self edge is refused', () => {
   assert.deepEqual(codes(result), ['self_edge']);
 });
 
-test('weight and recency follow create, reinforce, retire, revive', () => {
+test('evidence is a set of events: a create with several events counts all of them', () => {
   const ctx = context();
   seedMe(ctx);
-  const [e1, e2] = day(ctx, ['I hate olives', 'I still hate olives']);
+  const [e1, e2, e3] = day(ctx, ['I hate olives', 'I still hate olives', 'olives again']);
 
   const created = applyMutations(
     ctx,
     mutations({
-      entities: [
-        { caption: 'Olives', description: 'food', event_ids: [e1!.id, e2!.id] },
+      entities: [{ caption: 'Olives', description: 'food', event_ids: [e1!.id] }],
+      edges: [
+        { from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e1!.id, e2!.id] },
       ],
-      edges: [{ from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e1!.id] }],
     }),
   );
   assert.deepEqual(codes(created), []);
   const edge = relations(ctx)[0]!;
-  assert.equal(edge.weight, 1);
-  assert.equal(edge.last_event_id, e1!.id);
-
-  // Same event twice inside one mutation counts once.
-  const reinforced = applyMutations(
-    ctx,
-    mutations({
-      edges: [{ from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e2!.id, e2!.id] }],
-    }),
-  );
-  assert.deepEqual(codes(reinforced), []);
-  assert.equal(edge.weight, 2);
-  assert.equal(edge.last_event_id, e2!.id);
-  assert.equal(ctx.changelog.filter((entry) => entry.op === 'edge.reinforce').length, 1);
+  assert.equal(stateOf(ctx, edge.id).evidence.size, 2, 'one piece of evidence per event, not per mutation');
 
   const again = applyMutations(
     ctx,
@@ -381,41 +377,40 @@ test('weight and recency follow create, reinforce, retire, revive', () => {
       edges: [{ from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e2!.id] }],
     }),
   );
-  assert.deepEqual(codes(again), ['edge_unchanged'], 'the same event cannot count twice for one edge');
+  assert.deepEqual(codes(again), ['edge_unchanged'], 'an event cannot count twice for one edge');
 
-  const retired = applyMutations(
+  const ended = applyMutations(
     ctx,
-    mutations({ retire_edges: [{ id: edge.id, reason: 'taste changed', event_ids: [e2!.id] }] }),
+    mutations({ end_edges: [{ id: edge.id, reason: 'taste changed', event_ids: [e3!.id] }] }),
   );
-  assert.deepEqual(codes(retired), []);
-  assert.equal(edge.retired, true);
-  assert.equal(edge.weight, 2, 'the retire event already counted today');
-  assert.equal(edge.retired_by, e2!.id);
-  assert.equal(ctx.changelog.filter((entry) => entry.op === 'edge.retire').length, 1);
+  assert.deepEqual(codes(ended), []);
+  assert.equal(stateOf(ctx, edge.id).status, 'ended');
+  assert.equal(stateOf(ctx, edge.id).endedBy, e3!.id);
+  assert.equal(stateOf(ctx, edge.id).endedOn, ctx.date);
+  assert.equal(stateOf(ctx, edge.id).evidence.size, 2, 'an ending is not evidence for the claim');
 
-  const revive = applyMutations(
-    ctx,
-    mutations({
-      edges: [{ id: edge.id, from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e2!.id] }],
-    }),
-  );
-  assert.deepEqual(codes(revive), []);
-  assert.equal(edge.retired, false);
-  assert.equal(edge.weight, 2, 'weight counts distinct events, not mutations');
-
-  const secondRetire = applyMutations(
-    ctx,
-    mutations({ retire_edges: [{ id: edge.id, event_ids: [e2!.id] }] }),
-  );
-  assert.deepEqual(codes(secondRetire), []);
   const twice = applyMutations(
     ctx,
-    mutations({ retire_edges: [{ id: edge.id, event_ids: [e2!.id] }] }),
+    mutations({ end_edges: [{ id: edge.id, event_ids: [e3!.id] }] }),
   );
-  assert.deepEqual(codes(twice), ['edge_already_retired']);
+  assert.deepEqual(codes(twice), ['edge_already_ended']);
+
+  const revived = applyMutations(
+    ctx,
+    mutations({ revive_edges: [{ id: edge.id, event_ids: [e3!.id] }] }),
+  );
+  assert.deepEqual(codes(revived), []);
+  assert.equal(stateOf(ctx, edge.id).status, 'current');
+  assert.equal(stateOf(ctx, edge.id).evidence.size, 3, 'the reviving event asserts the claim again');
+
+  const notEnded = applyMutations(
+    ctx,
+    mutations({ revive_edges: [{ id: edge.id, event_ids: [e3!.id] }] }),
+  );
+  assert.deepEqual(codes(notEnded), ['edge_not_ended']);
 });
 
-test('reviving with a new caption writes revive and update_caption', () => {
+test('a caption is the claim: it is never rewritten in place', () => {
   const ctx = context();
   seedMe(ctx);
   const [e1, e2] = day(ctx, ['I hate olives', 'I love olives now']);
@@ -427,27 +422,67 @@ test('reviving with a new caption writes revive and update_caption', () => {
     }),
   );
   const edge = relations(ctx)[0]!;
-  applyMutations(
-    ctx,
-    mutations({ retire_edges: [{ id: edge.id, reason: 'changed my mind', event_ids: [e1!.id] }] }),
-  );
-  const result = applyMutations(
+
+  const renamed = applyMutations(
     ctx,
     mutations({
       edges: [{ id: edge.id, from: 'Me', to: 'Olives', caption: 'loves', bidirectional: false, event_ids: [e2!.id] }],
     }),
   );
-  assert.deepEqual(codes(result), []);
-  assert.deepEqual(result.outcomes.map((outcome) => outcome.code), ['edge_revived']);
-  assert.deepEqual(
-    ctx.changelog.slice(-2).map((entry) => entry.op),
-    ['edge.revive', 'edge.update_caption'],
+  assert.deepEqual(codes(renamed), ['caption_immutable']);
+  assert.equal(edge.caption, 'hates', 'the claim keeps its words');
+
+  const second = applyMutations(
+    ctx,
+    mutations({
+      edges: [{ from: 'Me', to: 'Olives', caption: 'loves', bidirectional: false, event_ids: [e2!.id] }],
+    }),
   );
-  assert.equal(edge.caption, 'loves');
-  assert.equal(edge.weight, 2, 'one touch per (edge, event) per day');
+  assert.deepEqual(codes(second), []);
+  assert.deepEqual(
+    relations(ctx).map((item) => item.caption).sort(),
+    ['hates', 'loves'],
+    'a changed meaning is a new edge',
+  );
+  assert.equal(stateOf(ctx, edge.id).evidence.size, 1, 'the old claim keeps its own evidence');
 });
 
-test('retire and re-assert of the same edge in one batch refuse both', () => {
+test('restating the caption of an ended edge is refused and points at the id', () => {
+  const ctx = context();
+  seedMe(ctx);
+  const [e1, e2] = day(ctx, ['I hate olives', 'I gave up olives']);
+  applyMutations(
+    ctx,
+    mutations({
+      entities: [{ caption: 'Olives', description: 'food', event_ids: [e1!.id] }],
+      edges: [{ from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e1!.id] }],
+    }),
+  );
+  const edge = relations(ctx)[0]!;
+  applyMutations(ctx, mutations({ end_edges: [{ id: edge.id, event_ids: [e2!.id] }] }));
+
+  const restated = applyMutations(
+    ctx,
+    mutations({
+      edges: [{ from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e2!.id] }],
+    }),
+  );
+  assert.deepEqual(codes(restated), ['ended_relation']);
+  const message = restated.refusals[0]!.message;
+  assert.match(message, new RegExp(edge.id), 'the refusal names the edge');
+  assert.match(message, new RegExp(ctx.date), 'and when it ended');
+  assert.match(message, /revive_edges/, 'and how to bring it back');
+  assert.equal(stateOf(ctx, edge.id).status, 'ended', 'a caption match never revives');
+
+  const revived = applyMutations(
+    ctx,
+    mutations({ revive_edges: [{ id: edge.id, event_ids: [e2!.id] }] }),
+  );
+  assert.deepEqual(codes(revived), []);
+  assert.equal(stateOf(ctx, edge.id).status, 'current');
+});
+
+test('ending and asserting the same edge in one batch refuse both', () => {
   const ctx = context();
   seedMe(ctx);
   const [e1, e2] = day(ctx, ['I hate olives', 'I still hate olives']);
@@ -459,24 +494,23 @@ test('retire and re-assert of the same edge in one batch refuse both', () => {
     }),
   );
   const edge = relations(ctx)[0]!;
-  const weight = edge.weight;
 
   const result = applyMutations(
     ctx,
     mutations({
       edges: [{ id: edge.id, from: 'Me', to: 'Olives', caption: 'hates', bidirectional: false, event_ids: [e2!.id] }],
-      retire_edges: [{ id: edge.id, event_ids: [e2!.id] }],
+      end_edges: [{ id: edge.id, event_ids: [e2!.id] }],
     }),
   );
-  assert.deepEqual(result.refusals.map((refusal) => `${refusal.where}:${refusal.code}`).sort(), [
-    'edge:retire_assert_conflict',
-    'retire_edge:retire_assert_conflict',
-  ]);
-  assert.equal(edge.retired, false, 'neither mutation is applied');
-  assert.equal(edge.weight, weight);
+  assert.deepEqual(
+    result.refusals.map((refusal) => `${refusal.where}:${refusal.code}`).sort(),
+    ['edge:end_assert_conflict', 'end_edge:end_assert_conflict'],
+  );
+  assert.equal(stateOf(ctx, edge.id).status, 'current', 'neither mutation is applied');
+  assert.equal(stateOf(ctx, edge.id).evidence.size, 1);
 });
 
-test('retiring by id refuses unknown ids and compiler-owned builds edges', () => {
+test('ending by id refuses unknown ids and compiler-owned builds edges', () => {
   const ctx = context();
   seedMe(ctx);
   const [event] = day(ctx, ['I met Aaron']);
@@ -491,43 +525,143 @@ test('retiring by id refuses unknown ids and compiler-owned builds edges', () =>
 
   const unknown = applyMutations(
     ctx,
-    mutations({ retire_edges: [{ id: 'edg_nope', event_ids: [event!.id] }] }),
+    mutations({ end_edges: [{ id: 'edg_nope', event_ids: [event!.id] }] }),
   );
   assert.deepEqual(codes(unknown), ['unknown_edge_id']);
 
   const owned = applyMutations(
     ctx,
-    mutations({ retire_edges: [{ id: buildEdge.id, event_ids: [event!.id] }] }),
+    mutations({ end_edges: [{ id: buildEdge.id, event_ids: [event!.id] }] }),
   );
   assert.deepEqual(codes(owned), ['compiler_owned_edge']);
-  assert.equal(buildEdge.retired, false);
+
+  const unknownRevive = applyMutations(
+    ctx,
+    mutations({ revive_edges: [{ id: 'edg_nope', event_ids: [event!.id] }] }),
+  );
+  assert.deepEqual(codes(unknownRevive), ['unknown_edge_id']);
 });
 
-test('renaming a relationship onto an existing caption is refused', () => {
+test('a temporary claim needs a date; a date needs a temporary claim', () => {
   const ctx = context();
   seedMe(ctx);
-  const [event] = day(ctx, ['Marina and me']);
+  const [event] = day(ctx, ['I will try therapy for a while']);
+  applyMutations(
+    ctx,
+    mutations({ entities: [{ caption: 'Therapy', description: 'something to try', event_ids: [event!.id] }] }),
+  );
+  const edge = (extra: Record<string, unknown>) => () =>
+    applyMutations(
+      ctx,
+      mutations({
+        edges: [
+          { from: 'Me', to: 'Therapy', caption: 'tries', bidirectional: false, event_ids: [event!.id], ...extra },
+        ],
+      }),
+    );
+
+  assert.deepEqual(codes(edge({ expectation: 'temporary' })()), ['temporary_without_expiry']);
+  assert.deepEqual(codes(edge({ expectation: 'durable', expiry: '2026-07-01' })()), [
+    'expiry_without_expectation',
+  ]);
+  assert.deepEqual(codes(edge({ expectation: 'temporary', expiry: 'next month' })()), ['invalid_expiry']);
+
+  const accepted = edge({ expectation: 'temporary', expiry: '2026-07-01' })();
+  assert.deepEqual(codes(accepted), []);
+  const created = relations(ctx)[0]!;
+  assert.equal(created.expectation, 'temporary');
+  assert.equal(created.expiry, '2026-07-01');
+
+  const revised = applyMutations(
+    ctx,
+    mutations({
+      edges: [
+        { id: created.id, from: 'Me', to: 'Therapy', caption: 'tries', bidirectional: false, expectation: 'durable', event_ids: [event!.id] },
+      ],
+    }),
+  );
+  assert.deepEqual(codes(revised), []);
+  assert.equal(created.expectation, 'durable');
+  assert.equal(created.expiry, undefined);
+});
+
+test('a caption never repeats the caption of its endpoint', () => {
+  const ctx = context();
+  seedMe(ctx);
+  const [event] = day(ctx, ['pottery class']);
+  applyMutations(
+    ctx,
+    mutations({ entities: [{ caption: 'Pottery', description: 'a class', event_ids: [event!.id] }] }),
+  );
+
+  const refused = applyMutations(
+    ctx,
+    mutations({
+      edges: [{ from: 'Me', to: 'Pottery', caption: 'goes to Pottery', bidirectional: false, event_ids: [event!.id] }],
+    }),
+  );
+  assert.deepEqual(codes(refused), ['caption_names_endpoint']);
+
+  const accepted = applyMutations(
+    ctx,
+    mutations({
+      edges: [{ from: 'Me', to: 'Pottery', caption: 'goes to', bidirectional: false, event_ids: [event!.id] }],
+    }),
+  );
+  assert.deepEqual(codes(accepted), []);
+
+  // The author is exempt: "me" is an ordinary word in a caption.
+  applyMutations(
+    ctx,
+    mutations({ entities: [{ caption: 'Ana', description: 'a friend', event_ids: [event!.id] }] }),
+  );
+  const prose = applyMutations(
+    ctx,
+    mutations({
+      edges: [{ from: 'Ana', to: 'Pottery', caption: 'tells me about', bidirectional: false, event_ids: [event!.id] }],
+    }),
+  );
+  assert.deepEqual(codes(prose), []);
+});
+
+test('the catalogue shows ended relations and their markers', () => {
+  const ctx = context();
+  seedMe(ctx);
+  const [e1, e2] = day(ctx, ['I tried therapy', 'I stopped therapy']);
   applyMutations(
     ctx,
     mutations({
-      entities: [{ caption: 'Marina', description: 'my wife', event_ids: [event!.id] }],
+      entities: [{ caption: 'Therapy', description: 'something to try', event_ids: [e1!.id] }],
       edges: [
-        { from: 'Me', to: 'Marina', caption: 'worries about', bidirectional: false, event_ids: [event!.id] },
-        { from: 'Me', to: 'Marina', caption: 'plays chess with', bidirectional: false, event_ids: [event!.id] },
+        {
+          from: 'Me',
+          to: 'Therapy',
+          caption: 'tries',
+          bidirectional: false,
+          expectation: 'temporary',
+          expiry: '2026-07-01',
+          event_ids: [e1!.id],
+        },
       ],
     }),
   );
-  const [, chess] = relations(ctx);
-  const result = applyMutations(
-    ctx,
-    mutations({
-      edges: [
-        { id: chess!.id, from: 'Me', to: 'Marina', caption: 'worries about', bidirectional: false, event_ids: [event!.id] },
-      ],
-    }),
-  );
-  assert.deepEqual(codes(result), ['caption_conflict']);
-  assert.equal(chess!.caption, 'plays chess with');
+  const edge = relations(ctx)[0]!;
+  applyMutations(ctx, mutations({ end_edges: [{ id: edge.id, event_ids: [e2!.id] }] }));
+
+  const datestampOf = (id: string) => ctx.store.events.get(id)?.datestamp;
+  const view = viewEdge(edge, stateOf(ctx, edge.id), datestampOf, '2026-06-04');
+  const prompt = modelPrompt({
+    chat: undefined as never,
+    strategy: 'strategy',
+    path: 'entry.md',
+    date: '2026-06-04',
+    content: 'text',
+    events: [],
+    catalog: { entities: [...ctx.store.entities.values()], edges: [view] },
+  } as never);
+
+  assert.match(prompt, /ended 2026-06-04/, 'the model sees that the claim ended, and when');
+  assert.match(prompt, /temporary until 2026-07-01/, 'and the marker it carried');
 });
 
 test('several relationships between the same pair coexist', () => {
@@ -603,9 +737,8 @@ test('builds edges are derived only from applied mutations', () => {
   const derived = builds(ctx).map((edge) => `${edge.from}->${edge.to}`).sort();
   assert.deepEqual(derived, [`${first!.id}->ent_aaron`, `${first!.id}->ent_me`]);
   for (const edge of builds(ctx)) {
-    assert.equal(edge.weight, 1);
-    assert.equal(edge.last_event_id, edge.from);
-    assert.equal(edge.retired, false);
+    assert.equal(stateOf(ctx, edge.id).evidence.size, 1);
+    assert.equal(stateOf(ctx, edge.id).status, 'current');
   }
 
   // Re-deriving must not duplicate or re-weight anything.
@@ -640,7 +773,7 @@ test('graph round-trips through jsonl', () => {
   assert.equal(parsed.nextSeq, 2);
 });
 
-test('old graph files default edge weight to 1', () => {
+test('legacy graph files drop the stored status and counts', () => {
   const line = JSON.stringify({
     type: 'edge',
     id: 'edg_a--b',
@@ -648,10 +781,14 @@ test('old graph files default edge weight to 1', () => {
     to: 'ent_b',
     caption: 'knows',
     bidirectional: false,
-    retired: false,
+    retired: true,
+    weight: 7,
+    last_event_id: 'ev_2026-06-04_01',
   });
   const parsed = GraphStore.fromJSONL(`${line}\n`);
-  assert.equal([...parsed.edges.values()][0]!.weight, 1);
+  const edge = [...parsed.edges.values()][0]!;
+  assert.equal('weight' in edge, false, 'stored counts are ignored: they are derived');
+  assert.equal('retired' in edge, false, 'stored status is ignored: it is derived');
 });
 
 test('author entity is seeded once', () => {
@@ -745,11 +882,11 @@ test('a refused mutation does not consume its target in the batch', () => {
     }),
   );
 
-  assert.deepEqual(codes(result), ['caption_conflict', 'caption_conflict']);
+  assert.deepEqual(codes(result), ['caption_conflict', 'caption_immutable']);
   assert.equal(ctx.store.entities.get(aaron.id)!.description, 'closer friend now');
   assert.equal(ctx.store.entities.get(aaron.id)!.caption, 'Aaron');
   assert.equal(chess.caption, 'plays chess with');
-  assert.equal(chess.weight, 2);
+  assert.equal(stateOf(ctx, chess.id).evidence.size, 2);
 });
 
 test('captions are words, not notation or punctuation soup', () => {

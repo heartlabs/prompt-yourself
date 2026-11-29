@@ -8,6 +8,8 @@ import { resolveSingleDate, surveyJournal } from './survey.ts';
 import type { DateDecision } from './survey.ts';
 import { GraphStore } from './graph.ts';
 import type { EdgeNode } from './graph.ts';
+import { foldEdgeStates, viewEdges } from './state.ts';
+import type { EdgeState } from './state.ts';
 import { applyEvents, applyMutations, deriveBuildsEdges, seedAuthor } from './apply.ts';
 import type { ApplyContext, ChangelogEntry, Outcome, Refusal } from './apply.ts';
 import { extractEvents } from './events.ts';
@@ -85,6 +87,8 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
 
   const store = new GraphStore();
   const changelog: ChangelogEntry[] = [];
+  /** Edge status and evidence, kept in step with the log for the whole run. */
+  const edgeStates: Map<string, EdgeState> = new Map();
   const refusals: Refusal[] = [];
   const days: DayReport[] = [];
   const entries: Entry[] = [];
@@ -97,11 +101,13 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
     round: 0,
     dayEventIds: [],
     touched: new Map(),
+    edges: edgeStates,
     now,
   });
 
   const buildReport = (aborted?: string, unresolved?: Refusal[]): CompileReport => {
-    const activeEdges = store.activeEdges();
+    const ended = [...edgeStates.values()].filter((state) => state.status === 'ended').length;
+    const revived = changelog.filter((entry) => entry.op === 'edge.revive').length;
     const dates: DateReport[] = selected.map(({ date, file }) => {
       const decision = byPath.get(file.path)!;
       return { path: file.path, date, confidence: decision.confidence, reason: decision.reason };
@@ -119,7 +125,8 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
         events: store.events.size,
         entities: store.entities.size,
         edges: store.edges.size,
-        retired_edges: store.edges.size - activeEdges.length,
+        ended_edges: ended,
+        revived_edges: revived,
       },
       llm: { ...chat.stats },
       dates,
@@ -147,6 +154,7 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
         round: 0,
         dayEventIds: [],
         touched,
+        edges: edgeStates,
         now,
       };
 
@@ -172,7 +180,7 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
         date,
         content: file.content,
         events,
-        catalog: catalogFor(store),
+        catalog: catalogFor(store, changelog),
       });
 
       for (;;) {
@@ -202,7 +210,7 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
           date,
           content: file.content,
           events,
-          catalog: catalogFor(store),
+          catalog: catalogFor(store, changelog),
           round,
           accepted,
           refusals: result.refusals,
@@ -232,7 +240,7 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
           `[${index + 1}/${selected.length}] ${date} ${file.path}`,
           `events=${events.length}`,
           `entities=${store.entities.size} (+${store.entities.size - before.entities})`,
-          `edges=${store.activeEdges().length} (+${store.edges.size - before.edges})`,
+          `edges=${[...edgeStates.values()].filter((state) => state.status === 'current').length} (+${store.edges.size - before.edges})`,
           `rounds=${round}`,
         ].join('  '),
       );
@@ -256,18 +264,22 @@ export async function runCompile(options: CompileOptions): Promise<CompileReport
   return finalReport;
 }
 
-function catalogFor(store: GraphStore): PromptCatalog {
+/**
+ * The catalogue the agent sees: every entity and every entity↔entity edge, ended ones
+ * included, with derived status, marker, expiry, weight and recency. SPEC: Compilation.
+ */
+function catalogFor(store: GraphStore, changelog: ChangelogEntry[]): PromptCatalog {
   const isRelation = (edge: EdgeNode): boolean =>
     edge.from.startsWith('ent_') && edge.to.startsWith('ent_');
-  const active = store.activeEdges().filter(isRelation);
-  const retired = [...store.edges.values()].filter((edge) => edge.retired && isRelation(edge));
+  const relations = [...store.edges.values()].filter(isRelation);
+  const datestampOf = (eventId: string) => store.events.get(eventId)?.datestamp;
+  const today = [...store.events.values()].reduce(
+    (latest, event) => (event.datestamp > latest ? event.datestamp : latest),
+    '',
+  );
   return {
     entities: [...store.entities.values()],
-    edges: active.map((edge) => ({
-      ...edge,
-      last: edge.last_event_id ? store.events.get(edge.last_event_id)?.datestamp : undefined,
-    })),
-    retiredEdgeCount: retired.length,
+    edges: viewEdges(relations, changelog, datestampOf, today),
   };
 }
 

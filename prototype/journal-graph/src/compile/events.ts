@@ -20,7 +20,7 @@ export async function extractEvents(options: {
       label: `events ${options.date} ${options.path}`,
       system: SYSTEM_PROMPT,
       user: eventsPrompt(options),
-      maxTokens: 6000,
+      maxTokens: 16000,
       temperature: 0.3,
     },
     EventsSchema,

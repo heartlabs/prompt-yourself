@@ -71,7 +71,7 @@ async function main(): Promise<void> {
       console.log(
         `\ndone in ${(report.duration_ms / 1000).toFixed(1)}s — ${report.entries_compiled} entries, ` +
           `${report.counts.events} events, ${report.counts.entities} entities, ${report.counts.edges} edges ` +
-          `(${report.counts.retired_edges} retired), ${report.refusals.length} refusals, ` +
+          `(${report.counts.ended_edges} ended, ${report.counts.revived_edges} revived), ${report.refusals.length} refusals, ` +
           `${repairRounds} repair rounds`,
       );
       const byCode = new Map<string, number>();
