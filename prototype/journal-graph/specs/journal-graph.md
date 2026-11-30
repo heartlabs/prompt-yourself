@@ -136,13 +136,15 @@ A refusal is an answer, not a rejection: it says what was refused and which rule
 
 `serve` — local server over a compiled graph. Three sections:
 
-- **Left**: fulltext search; clicking a node centers it.
-- **Center**: the selected node with its incoming/outgoing edges only. Neighbours are ordered by recency and paginated. A neighbour connected in both directions is shown on both sides. A toggle hides events so only the entity layer is shown.
+- **Left**: fulltext search over node text and relation captions; clicking a node centers it. With no query it lists the newest events.
+- **Center**: the selected node with its incoming/outgoing edges only. Neighbours are ordered by recency and paginated. A neighbour connected in both directions is shown on both sides.
 - **Several relations between the selected node and one neighbour** are collapsed into a single connector with a count badge (`×8`). Clicking the badge opens a focused view of just those two nodes with every relation shown in full on the edge.
 - **Right**: details. For an entity, its relations come before its events; event rows in that list are clamped, the full text is one click away.
 
 Rules:
 
+- **Events are hidden by default.** A topbar toggle, `hide events`, is on when the app opens. While it is on, the left pane searches entities only — with no query it shows the muted line `events are hidden` in place of a list — and the centre graph shows entities only. The right pane always shows events, so a details row is the way into an event. The toggle is a view filter: no data changes.
+- Search covers a node's caption and description and the captions of the relations touching it. A node matched only through a relation caption lists after those matched by their own text. Events surface on their own text only.
 - Starts with no selection.
 - Browser back and the in-app back button walk the navigation history.
 - Breadcrumbs show the path taken: extended by graph navigation, reset by a pick in the left navigation; an event is shown as "Event" plus its id.

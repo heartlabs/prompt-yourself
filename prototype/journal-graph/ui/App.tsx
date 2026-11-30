@@ -110,7 +110,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [trail, setTrail] = useState<string[]>([]);
   const [showRetired, setShowRetired] = useState(false);
-  const [hideEvents, setHideEvents] = useState(false);
+  const [hideEvents, setHideEvents] = useState(true);
   const [view, setView] = useState<'browse' | 'stats'>('browse');
 
   useEffect(() => {
@@ -205,7 +205,7 @@ export default function App() {
           <div className="toggles">
             <label className="toggle">
               <input type="checkbox" checked={hideEvents} onChange={(event) => setHideEvents(event.target.checked)} />
-              hide events in graph
+              hide events
             </label>
             <label className="toggle">
               <input type="checkbox" checked={showRetired} onChange={(event) => setShowRetired(event.target.checked)} />
@@ -265,7 +265,12 @@ export default function App() {
       ) : (
       <main className="columns">
         <aside className="panel left">
-          <Search index={index} selectedId={selectedId} onSelect={(id) => navigate(id, true)} />
+          <Search
+            index={index}
+            selectedId={selectedId}
+            hideEvents={hideEvents}
+            onSelect={(id) => navigate(id, true)}
+          />
         </aside>
 
         <section className="panel center">
@@ -281,7 +286,7 @@ export default function App() {
           ) : (
             <div className="empty">
               <p>Pick a node to start browsing.</p>
-              <p className="muted">Search on the left, or start with the newest events.</p>
+              <p className="muted">Search on the left.</p>
             </div>
           )}
         </section>

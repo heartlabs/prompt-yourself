@@ -1,35 +1,40 @@
 import { useMemo, useState } from 'react';
 import type { GraphIndex } from './App.tsx';
 import { nodeLabel } from './App.tsx';
-import { isEvent } from './types.ts';
+import { isEntity, isEvent } from './types.ts';
 import type { NodeRecord } from './types.ts';
 
 type Props = {
   index: GraphIndex;
   selectedId: string | null;
+  hideEvents: boolean;
   onSelect: (id: string) => void;
 };
 
 type Row = { node: NodeRecord; score: number };
 
-export function Search({ index, selectedId, onSelect }: Props) {
+/** Direct matches first; a node reached only through a relation caption comes last. */
+const RELATION_SCORE = 3;
+
+export function Search({ index, selectedId, hideEvents, onSelect }: Props) {
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
 
   const rows = useMemo<Row[]>(() => {
-    const all = [...index.nodes.values()];
     const trimmed = query.trim().toLowerCase();
 
     if (!trimmed) {
-      return all
+      if (hideEvents) return [];
+      return [...index.nodes.values()]
         .filter(isEvent)
         .sort((a, b) => b.seq - a.seq)
         .slice(0, 25)
         .map((node) => ({ node, score: 0 }));
     }
 
-    const scored: Row[] = [];
-    for (const node of all) {
+    const best = new Map<string, Row>();
+    for (const node of index.nodes.values()) {
+      if (hideEvents && isEvent(node)) continue;
       const caption = (isEvent(node) ? node.datestamp : node.caption).toLowerCase();
       const description = node.description.toLowerCase();
       let score = -1;
@@ -37,18 +42,31 @@ export function Search({ index, selectedId, onSelect }: Props) {
       else if (caption.includes(trimmed)) score = 1;
       else if (description.includes(trimmed)) score = 2;
       else if (isEvent(node) && node.datestamp.includes(trimmed)) score = 1;
-      if (score >= 0) scored.push({ node, score });
+      if (score >= 0) best.set(node.id, { node, score });
     }
-    scored.sort((a, b) => {
-      if (a.score !== b.score) return a.score - b.score;
-      const aLabel = nodeLabel(a.node);
-      const bLabel = nodeLabel(b.node);
-      return aLabel.localeCompare(bLabel);
-    });
-    return scored.slice(0, 60);
-  }, [index, query]);
+
+    for (const edge of index.edges) {
+      if (!edge.caption.toLowerCase().includes(trimmed)) continue;
+      for (const id of [edge.from, edge.to]) {
+        if (best.has(id)) continue;
+        const node = index.nodes.get(id);
+        if (!node || !isEntity(node)) continue;
+        best.set(id, { node, score: RELATION_SCORE });
+      }
+    }
+
+    return [...best.values()]
+      .sort((a, b) => {
+        if (a.score !== b.score) return a.score - b.score;
+        const aLabel = nodeLabel(a.node);
+        const bLabel = nodeLabel(b.node);
+        return aLabel.localeCompare(bLabel);
+      })
+      .slice(0, 60);
+  }, [index, query, hideEvents]);
 
   const active = Math.min(cursor, Math.max(rows.length - 1, 0));
+  const eventsHidden = hideEvents && !query.trim();
 
   return (
     <div className="search">
@@ -78,11 +96,16 @@ export function Search({ index, selectedId, onSelect }: Props) {
         }}
       />
 
-      <div className="result-head">
-        {query.trim() ? `${rows.length} matches` : 'newest events'}
-      </div>
+      {eventsHidden ? null : (
+        <div className="result-head">
+          {query.trim() ? `${rows.length} matches` : 'newest events'}
+        </div>
+      )}
 
       <ul className="results">
+        {rows.length === 0 ? (
+          <li className="muted pad">{eventsHidden ? 'events are hidden' : 'nothing found'}</li>
+        ) : null}
         {rows.map((row, position) => {
           const node = row.node;
           const event = isEvent(node);
@@ -102,7 +125,6 @@ export function Search({ index, selectedId, onSelect }: Props) {
             </li>
           );
         })}
-        {rows.length === 0 ? <li className="muted pad">nothing found</li> : null}
       </ul>
     </div>
   );
