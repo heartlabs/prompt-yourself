@@ -34,11 +34,9 @@ export interface Policy {
 export type ChatEffect =
 	/** The message starts the next round: `IDLE` → `S1`. */
 	| "start"
-	/** The message takes the artifact back: `S2`–`S4` → `S1`. */
-	| "takeover"
 	/** The message must never reach the agent (`S7`). */
 	| "swallow"
-	/** The message is ordinary conversation. */
+	/** The message is ordinary conversation: it moves nothing. */
 	| "chat";
 
 export type LabelColor = "muted" | "accent" | "success" | "warning" | "error";
@@ -66,6 +64,9 @@ type Proceed =
  * - `proceed` / `quick` / `abort` — what `/proceed`, `/proceed q`, `/proceed n` do.
  * - `advance` — agent-owned exits (`workflow_advance`).
  * - `handover` on a `proceed` edge — the one-line notice that starts a turn for the agent.
+ * - `notice` — the sentence a command-driven change into this state appends when it does
+ *   not start a turn. Absent for `IDLE` (a line there would first be read in `S1`) and
+ *   for `S8` (unreachable by command).
  */
 interface StateDef {
 	/** Badge word; absent for `IDLE`. */
@@ -81,13 +82,12 @@ interface StateDef {
 	quick?: State;
 	/** Whether `/proceed n` (abandon the current pass) is valid here. */
 	abort: boolean;
+	/** The one-line "what to do here" for a state change that starts no turn. */
+	notice?: string;
 	advance?: { forward: State; edges: readonly AdvanceEdge[] };
 }
 
 export const ADVANCE_TOOL = "workflow_advance";
-
-const HANDOVER_SWITCH_TO_S1 = (scope: Scope): string =>
-	`Switched to the ${scope} scope and started S1 (ALIGNING). Ask what should change there; nothing is written until the human approves a spec.`;
 
 const STATE_TABLE: Record<State, StateDef> = {
 	IDLE: {
@@ -109,6 +109,7 @@ const STATE_TABLE: Record<State, StateDef> = {
 		blockable: true,
 		policy: { edit: "none", shell: "gated", advance: false },
 		chat: "chat",
+		notice: "Talk with the human; write nothing until /proceed.",
 		proceed: {
 			kind: "start-iteration",
 			to: "S2",
@@ -123,7 +124,8 @@ const STATE_TABLE: Record<State, StateDef> = {
 		quickPass: false,
 		blockable: false,
 		policy: { edit: "specs", shell: "gated", advance: false },
-		chat: "takeover",
+		chat: "chat",
+		notice: "Write the spec, then report and stop; the human approves with /proceed.",
 		proceed: {
 			kind: "move",
 			to: "S3",
@@ -138,7 +140,8 @@ const STATE_TABLE: Record<State, StateDef> = {
 		quickPass: false,
 		blockable: false,
 		policy: { edit: "plan", shell: "gated", advance: true },
-		chat: "takeover",
+		chat: "chat",
+		notice: `Write the plan in PLAN.md, verify it, then leave with ${ADVANCE_TOOL}({ state: "S4" }).`,
 		abort: true,
 		advance: {
 			forward: "S4",
@@ -155,7 +158,8 @@ const STATE_TABLE: Record<State, StateDef> = {
 		quickPass: true,
 		blockable: false,
 		policy: { edit: "any", shell: "free", advance: true },
-		chat: "takeover",
+		chat: "chat",
+		notice: `Follow the plan, prove it with the tests, then call ${ADVANCE_TOOL}({ state: "S6" }).`,
 		abort: true,
 		advance: {
 			forward: "S6",
@@ -173,6 +177,7 @@ const STATE_TABLE: Record<State, StateDef> = {
 		blockable: false,
 		policy: { edit: "none", shell: "gated", advance: false },
 		chat: "chat",
+		notice: "The human describes the fix; nothing is implemented until /proceed.",
 		proceed: {
 			kind: "move",
 			to: "S4",
@@ -188,6 +193,7 @@ const STATE_TABLE: Record<State, StateDef> = {
 		blockable: false,
 		policy: { edit: "none", shell: "gated", advance: false },
 		chat: "chat",
+		notice: "The human tests the result by hand; answer when asked.",
 		proceed: { kind: "move", to: "S7" },
 		quick: "S5",
 		abort: true,
@@ -200,6 +206,7 @@ const STATE_TABLE: Record<State, StateDef> = {
 		blockable: false,
 		policy: { edit: "none", shell: "gated", advance: false },
 		chat: "swallow",
+		notice: "The selector owns the input; reflect and choose.",
 		proceed: { kind: "selector" },
 		abort: false,
 	},
@@ -357,10 +364,9 @@ export function chatEffect(state: State): ChatEffect {
 // ---------------------------------------------------------------------------
 
 /**
- * A command never reaches the model, so a human gate that hands the baton to the
- * agent would leave it idle in the new state — and in `S2`–`S4` the only way to
- * give it a turn is a message, which is a takeover back to `S1`. These
- * transitions therefore start a turn with a one-line notice.
+ * A command never reaches the model, so a change it makes would leave the agent idle
+ * in the new state. Where the destination expects it to act now, the transition starts
+ * a turn with a one-line notice; `noticeFor` covers every other change.
  *
  * Agent-owned moves (`S3` → `S4`, `S4` → `S6`) return `null`: they already happen
  * inside a turn, and a second one would duplicate the work.
@@ -374,24 +380,45 @@ export function handoverFor(from: State, to: State): string | null {
 }
 
 /**
- * A scope switch never moves the state machine, so it has no edge to hand over: the
- * agent was simply not in this scope, and in `S2`–`S4` nothing is running in it. One
- * message gives it the turn back and says the work on disk is unchanged. States
- * where the agent does not act get nothing.
+ * The one line a scope switch may write. A switch moves no state machine and starts no
+ * turn — the human took themselves to the scope they wanted and speaks there — so the
+ * line only says where the session is and that the work on disk is unchanged. `IDLE`
+ * gets none: the badge and the notification already say what happened.
  */
-export function switchHandover(scope: Scope, state: State): string | null {
+export function switchLine(scope: Scope, state: State, quickPass: boolean): string | null {
+	const head = `Switched to the ${scope} scope, still in ${label(state, { repair: false, quickPass, scope })}.`;
 	switch (state) {
 		case "S1":
-			return HANDOVER_SWITCH_TO_S1(scope);
+			return `${head} Nothing is written yet; the human's next message is the go.`;
 		case "S2":
-			return `Switched to the ${scope} scope, still in S2 (SPEC). The spec on disk is unchanged; continue it, or report where you stopped.`;
+			return `${head} The spec on disk is unchanged; continue it when the human says to, or report where you stopped.`;
 		case "S3":
-			return `Switched to the ${scope} scope, still in S3 (PLAN). The plan on disk is unchanged; continue it, or report where you stopped.`;
+			return `${head} The plan on disk is unchanged; continue it when the human says to, or report where you stopped.`;
 		case "S4":
-			return `Switched to the ${scope} scope, still in S4 (IMPLEMENT). The work on disk is unchanged; continue it, or report where you stopped.`;
-		default:
-			return null;
+			return `${head} The work on disk is unchanged; continue it when the human says to, or report where you stopped.`;
+		default: {
+			const notice = STATE_TABLE[state].notice;
+			return notice === undefined ? null : `${head} ${notice}`;
+		}
 	}
+}
+
+/**
+ * The line that announces a command-driven state change which does not start a turn.
+ * `null` when there is nothing to announce: the state did not move, a handover already
+ * carries the change, or its destination never gets a notice (`IDLE`, whose line would
+ * first be read in the next state, and the unreachable `S8`).
+ */
+export function noticeFor(
+	from: State,
+	to: State,
+	opts: { scope: Scope; quickPass: boolean },
+): string | null {
+	if (from === to) return null;
+	if (handoverFor(from, to) !== null) return null;
+	const notice = STATE_TABLE[to].notice;
+	if (notice === undefined) return null;
+	return `Workflow moved to ${label(to, { repair: false, ...opts })}. ${notice}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -608,7 +635,7 @@ function copy(state: State, ctx: PromptContext): StateCopy {
 				guidelines: [
 					"Write only what was agreed in S1. No new scope, no solution design.",
 					"When the spec is written, report and stop. The human approves with /proceed.",
-					"Any message from the human here returns to S1; what you wrote stays on disk.",
+					"A message does not move the state: rework happens here, as an edit in place. The only way back to S1 is /proceed n, and it aborts the iteration.",
 				],
 			};
 		case "S3":
@@ -620,7 +647,8 @@ function copy(state: State, ctx: PromptContext): StateCopy {
 					"Plan one iteration only; every step concrete and verifiable.",
 					`When the plan is unambiguous, call ${ADVANCE_TOOL}({ state: "S4" }): it is not a permission request, it is your own gate.`,
 					`If the plan needs more than the spec allows, call ${ADVANCE_TOOL}({ state: "S1" }): that takes the work back to the human yourself and leaves the unfinished plan on disk. The iteration stays open, held by this session.`,
-					"Any message from the human here returns to S1; what you wrote stays on disk.",
+					"The plan may name the bash commands the work needs, and what each outcome would implicate.",
+					"A message does not move the state. Whether it means the plan must change is your judgement, not the machine's: use workflow_advance if it cannot be finished as specified.",
 				],
 			};
 		case "S4":
@@ -633,7 +661,7 @@ function copy(state: State, ctx: PromptContext): StateCopy {
 					`When the work is done and the tests pass, call ${ADVANCE_TOOL}({ state: "S6" }).`,
 					"Report what changed, how it was verified, and what was not run.",
 					"Without an iteration the change agreed in S5 stands in for the plan and nothing else is in scope; inside one the plan is yours, including a small fix that came back through S6 → S5.",
-					"Any message from the human here returns to S1; what you wrote stays on disk.",
+					"A message does not move the state. Whether it means the plan must change is your judgement: say so and go back with workflow_advance.",
 				],
 			};
 		case "S5":
@@ -720,11 +748,20 @@ export function statePrompt(state: State, ctx: PromptContext): string {
 	}
 
 	const shell = policy(state).shell;
-	lines.push(
-		shell === "free"
-			? "- Shell: available."
-			: `- Shell: not directly available. Propose a command with ${GATED_SHELL_TOOL}(command, purpose, why_safe); the human approves or denies it.`,
-	);
+	if (shell === "free") {
+		lines.push("- Shell: available.");
+	} else {
+		// The three rules below are the answer to the bias this tool invites: it is visible
+		// in every gated state, so it is used instead of the read tools and instead of
+		// waiting for the state the work belongs to. They are stated once, here, and every
+		// gated state's prompt therefore carries them.
+		lines.push(
+			`- Shell: not directly available. Propose a command with ${GATED_SHELL_TOOL}(command, purpose, why_safe); the human approves or denies it.`,
+			"- Asking is a last resort: never for information that read, grep, find or ls can produce. It is for what is not on disk — an npm run, a curl request, a process list.",
+			"- Ask at the end: everything that does not depend on the output comes first, so approving it produces the answer instead of starting the work. Carry on after the output arrives.",
+			"- A command whose work belongs to a later state is not asked for now: name it, say what it would be for, and stop. Record it in the plan (S3) together with the decisions its outcome would shape.",
+		);
+	}
 
 	if (policy(state).advance) {
 		lines.push(

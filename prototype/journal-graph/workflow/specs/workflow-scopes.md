@@ -69,31 +69,38 @@ There are two, fixed in the plugin and not configurable:
 
 `S7`'s selector keeps two options. The first one — previously *Improve the workflow*,
 which led to `S8` — now switches to the workflow scope: **Work on the workflow**. The
-second stays *Back to idle*, which is the `IDLE` of the current scope.
+second stays *Back to idle*, which is the `IDLE` of the current scope. Both are the
+same switch as the two commands below, so neither starts a turn either.
 
 ## Switching
 
 One current scope per session; the other is frozen, not ended.
 
-- **`/workflow improve`** switches to the workflow scope. If that scope is in
-  `IDLE`, it enters `S1` with a handover turn: running the command is already the
-  intent to start. In any other state it resumes exactly where that scope was left.
-  In the workflow scope already: a noop with a warning.
+- **`/workflow improve`** switches to the workflow scope and resumes it exactly where
+  it was left, **`IDLE` included**. Running the command is the intent to *be* in the
+  workflow scope, not to start work there: the human's next message is the go, which is
+  what entering an `IDLE` scope always means. In the workflow scope already: a noop with
+  a warning.
 - **`/workflow project`** switches back and resumes the project scope **as it is,
-  `IDLE` included** — it is a return, not the start of work. Only the switch that
-  starts work on the workflow (`/workflow improve`, and the `S7` selector's *Work on
-  the workflow*) turns an `IDLE` target into `S1`. It is a noop with a warning when
-  the project scope is already current.
-- A switch **aborts a running turn** first, exactly as `/workflow improve` does
-  today: the prompt in flight was built for the other scope and its permissions.
-- **Resuming a frozen agent-owned state** (`S2`, `S3`, `S4`) sends one handover
-  message that re-orients the agent in that scope and state and tells it to continue
-  or report. Without it the state would be a dead end: nothing is running, and a
-  human message there is a takeover to `S1`. A human message keeps its existing
-  meaning in every state.
-- Both commands are available in every state, from either scope, like
-  `/workflow improve` is today. Neither works in repair mode, where every state
-  command is rejected, or while the workflow is disabled.
+  `IDLE` included**. It is a noop with a warning when the project scope is already
+  current.
+- The two are **one switch in both directions**: only the scope they name differs, and
+  the `S7` selector's *Work on the workflow* is the first of them. No switch moves a
+  scope's state, turns `IDLE` into `S1`, or resets a paused state.
+- A switch **aborts a running turn** first: the prompt in flight was built for the other
+  scope and its permissions. What it writes afterwards is written from an idle session.
+- **A switch starts no turn, in any state.** Switching is the human moving to speak, so
+  a turn would either get in front of the message they came to type or ask them
+  something they did not ask. A switch writes one line and stops: for `S1`–`S4` it says
+  the session is in the `<scope>` scope, still in `<state>`, and the work on disk is
+  unchanged — continue it when the human says to; for `S5`, `S6` and `S7` it is the
+  state's ordinary notice; for `IDLE` it writes nothing at all. The agent's next turn is
+  then the human's next message, read with that state's own prompt, so a paused `S2`–
+  `S4` waits for the human instead of resuming on its own (see Handover in the workflow
+  spec).
+- Both commands are available in every state, from either scope. Neither works in
+  repair mode, where every state command is rejected, or while the workflow is
+  disabled.
 - **`/workflow`** with no argument and **`workflow_state`** report both scopes: the
   current one with its state, iteration, block and commands, and the other one with
   its state and iteration.

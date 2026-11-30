@@ -69,7 +69,6 @@ flowchart TD
     g2 -->|Human: OK write spec| specw
 
     specw -->|Agent: spec delivered| g3
-    g3 -->|Human: needs rework, ask agent to adapt| align
     g3 -->|Human: approved or edited manually, proceed| plan
 
     plan -->|Agent: plan drafted| g4
@@ -93,7 +92,7 @@ flowchart TD
     g8 -->|Human: no, ready for next feedback round| idle
 ```
 
-Two of its edges belong to the agent: `G4 → S1` and `G5 → S3`. `workflow_advance` names its target (`{ state: "S1" }`, `{ state: "S4" }`, …), so the agent has no way around a gate but can take either of the two edges a state actually offers; any other target is an error. `G5 → S3` needs an iteration of the session's own: a pass started at `G0` has no approved spec and no plan, so that edge is refused there, and an iteration only ever starts at `S2`. That also keeps the table short if another agent-owned edge is ever needed: it is a row in `ADVANCE_EDGES`, not a new tool.
+Two of its edges belong to the agent: `G4 → S1` and `G5 → S3`. `workflow_advance` names its target (`{ state: "S1" }`, `{ state: "S4" }`, …), so the agent has no way around a gate but can take either of the two edges a state actually offers; any other target is an error. `G5 → S3` needs an iteration of the session's own: a pass started at `G0` has no approved spec and no plan, so that edge is refused there, and an iteration only ever starts at `S2`. That also keeps the table short if another agent-owned edge is ever needed: it is a row in `ADVANCE_EDGES`, not a new tool. `G3` has a single exit for the same reason: a spec that needs rework is reworked in `S2` itself, so there is no edge back to `S1` to draw.
 
 The diagram is the decision flow within a scope, not the command surface. Four things are deliberately not drawn: `/proceed n` adds an edge from every state in `S1`–`S6` back to `S1` (abandon the current pass), a scope switch leaves the current scope from **every** state (see the scopes file), `S8` exists only as repair mode and is entered from no state at all, and a session that another one has blocked simply stays where it is. All four are in Coordination.
 
@@ -119,12 +118,12 @@ Conventions used below:
 - **Command execution** — shell access is free only in `S4` and `S8`. In `IDLE`, `S1`, `S2`, `S3`, `S5`, `S6` and `S7` the agent must propose the exact command for human approval before it runs (see Coordination).
 - **Read-only discovery** — looking around is not a command: pi's read-only tools `grep`, `find` and `ls` are active exactly where the shell is gated. They cannot write, so they grant nothing `read` does not already allow; where the shell is free they are not added, because the shell covers them.
 - **Enforcement** — disk permissions are hard: the tool is removed and the `tool_call` guard refuses it anyway. Everything else in a state prompt (scope, order, what to report) is a convention, not a mechanism.
-- **No inferred intent** — the machine never judges what a message *means*, only that it arrived. In `S2`–`S4`, the states that produce an artifact, any message means the human takes the work back → `S1`; in `S5` and `S6` it stays; in `S7` it is swallowed; in `IDLE` it starts the next round. No rule anywhere asks "is this a question or a request?".
+- **No inferred intent** — the machine never judges what a message *means*, only that it arrived. A message moves the state machine nowhere in `S1`–`S6`: state changes come from commands and from `workflow_advance` only. In `S7` a message is swallowed; in `IDLE` it starts the next round. No rule anywhere asks "is this a question or a request?" — where that distinction matters (`S3`, `S4`) it is the agent's judgement, not the machine's.
 - **Pass** — one run of work through the machine. An **iteration** is a pass with an open iteration record; a **quick pass** is one without. Gates are *passed*; that is the verb, not this noun.
 - **Iteration** — one pass through `S2`–`S6` of one scope, identified by an integer starting at 1 **in that scope**. It starts when a session enters `S2` without already holding one there, and ends at `S7` or at `/proceed n`. A quick pass started at `G0` is not an iteration and holds no iteration record; one entered at `G7` keeps whatever record the pass already has — inside an iteration it is a small fix, inside a quick pass it stays a quick pass. The record is held for exactly as long as an iteration is open, so "one iteration at a time" and "one iteration record" are the same statement, per scope — and a session holding no record for a scope is in no iteration there. A session may hold an open iteration in each scope at once. What an iteration leaves on disk is in Artifacts.
-- **Transitions** — what moves the machine: `/proceed`, `/proceed q`, `/proceed n`, `/proceed s`, any other message from the human, and `workflow_advance` from the agent. `/proceed` is the forward step at every human gate except `G8`, which the `S7` selector decides. `/proceed q` short-circuits at `G0` and `G7`. `/proceed n` abandons the current scope's pass → `S1`: an iteration has its plan marked `aborted` and its record cleared, a pass without an iteration (only possible in `S4`–`S6`) is simply dropped, and nothing in the other scope is touched. It is valid in `S1`–`S6`, and in `S1` only while an iteration is open. `/proceed s` switches to the session owning the current scope's iteration, in every state: a noop with a warning when that session is the current one, an error when nothing is unfinished. A command that does not apply in the current state is rejected with an error to the human — nothing is silently ignored, and an error never changes the state. `workflow_advance` exists only in `S3` and `S4`, the two exits where no human decides. It names its target state, and only the targets listed in the state prompt are accepted: from `S3` that is `S1` (`G4`, something out of spec) or `S4`; from `S4` it is `S3` (`G5`, cannot follow the plan) or `S6`. Omitting the target takes the forward step. An unknown target is an error and moves nothing — the tool never becomes a jump anywhere. An interrupt moves nothing: the state stays, the iteration record stays held and the artifact stays on disk — the next message is a takeover and takes the work back to `S1`. A command never reaches the model, so the transitions that hand the baton to the agent start a turn for it (see Handover).
-- **Busy turn** — a command that would change the state is refused while a turn is running: the prompt in flight was built for the old state, so applying it would leave the agent acting on instructions that no longer hold. The human waits or presses Esc. `/proceed n`, `/workflow improve` and `/workflow project` are the exceptions — "abort" and "go elsewhere" stop the run first.
-- **Scope switch** — `/workflow improve` and `/workflow project` move the session to the other scope from any state without moving the state machine. They abort a running turn first. The rules, including what happens to a scope in `IDLE` and how a frozen state gets its turn back, are in the scopes file.
+- **Transitions** — what moves the machine: `/proceed`, `/proceed q`, `/proceed n`, `/proceed s`, `workflow_advance` from the agent, and — in `IDLE` only — any other message from the human. `/proceed` is the forward step at every human gate except `G8`, which the `S7` selector decides. `/proceed q` short-circuits at `G0` and `G7`. `/proceed n` abandons the current scope's pass → `S1`: an iteration has its plan marked `aborted` and its record cleared, a pass without an iteration (only possible in `S4`–`S6`) is simply dropped, and nothing in the other scope is touched. It is valid in `S1`–`S6`, and in `S1` only while an iteration is open. `/proceed s` switches to the session owning the current scope's iteration, in every state: a noop with a warning when that session is the current one, an error when nothing is unfinished. A command that does not apply in the current state is rejected with an error to the human — nothing is silently ignored, and an error never changes the state. `workflow_advance` exists only in `S3` and `S4`, the two exits where no human decides. It names its target state, and only the targets listed in the state prompt are accepted: from `S3` that is `S1` (`G4`, something out of spec) or `S4`; from `S4` it is `S3` (`G5`, cannot follow the plan) or `S6`. Omitting the target takes the forward step. An unknown target is an error and moves nothing — the tool never becomes a jump anywhere. An interrupt moves nothing: the state stays, the iteration record stays held and the artifact stays on disk, and the next message is conversation like any other. A command never reaches the model, so a state change it makes is written into the transcript for the agent, and some of those lines start a turn (see Handover).
+- **Busy turn** — a command that would change the state is refused while a turn is running: the prompt in flight was built for the old state, so applying it would leave the agent acting on instructions that no longer hold. The human waits or presses Esc. A message is not a command: it aborts nothing, and what pi does with input typed while a turn runs is pi's own. `/proceed n`, `/workflow improve` and `/workflow project` are the exceptions — "abort" and "go elsewhere" stop the run first.
+- **Scope switch** — `/workflow improve` and `/workflow project` move the session to the other scope from any state without moving the state machine, and **neither starts a turn**: they hand the agent nothing, so its next turn is whatever the human says next. The two are one switch in both directions, and only the scope they name differs. A switch aborts a running turn first. The rest — the line a switch writes, `IDLE` included, and which state each scope comes back in — is in the scopes file.
 - **Workflow switch** — `/workflow disable` turns the state machine off for the current session: tools are restored and nothing governs until it is switched back on. `/workflow enable` turns it back on. Disabling is never blocked, it is not persisted — a restart re-enables the workflow — and it writes neither the iteration record nor the session record, so re-enabling or resuming returns the session exactly where it was (see Turning it off). `S8` is repair mode only and is not reachable by command.
 
 ### IDLE
@@ -137,7 +136,7 @@ Conventions used below:
 
 **Must not** — modify any file, or begin work without being told which road to take.
 
-**Entered from** — `S7` without going to the other scope, or `/workflow project` returning here.
+**Entered from** — `S7` without going to the other scope, or a scope switch into an idle scope: `/workflow project`, and `/workflow improve` too, because a switch into `IDLE` leaves it `IDLE`.
 
 **Exit** — `G0` (human): full iteration → `S1`, small change → `S5`.
 
@@ -150,7 +149,7 @@ Conventions used below:
 - any other message → `S1`. While idle there is no distinction between "opening a conversation" and "starting the next round": the first thing the human says is the go.
 - `workflow_advance` → not available.
 - no input → stays.
-- `/workflow improve` / `/workflow project` → the other scope, without moving this one. Arriving here through `/workflow project` is a **return**: it does not start anything.
+- `/workflow improve` / `/workflow project` → the other scope, without moving this one. Arriving here through a switch is a **return**, in both directions: it writes nothing and starts nothing. While the workflow scope is the current one the badge reads `IDLE (WORKFLOW)`.
 
 ### S1 ALIGNING
 
@@ -162,7 +161,7 @@ Conventions used below:
 
 **Must not** — modify any file, including a spec. No implementation sketches, no "I'll just start on the obvious parts".
 
-**Entered from** — `G0` (full iteration), `G1` (still unclear), `G2` (human disagrees), `G3` (spec needs rework), `G4` (plan spotted something unclear), `G6` (quick pass was not enough), `/workflow improve` on an `IDLE` target, or a switch back into a paused `S1`.
+**Entered from** — `G0` (full iteration), `G1` (still unclear), `G2` (human disagrees), `G4` (plan spotted something unclear), `G6` (quick pass was not enough), or a switch back into a paused `S1` — a switch starts no turn, so that resume waits for the human's first message, exactly as `G0` does.
 
 **Guidelines** — Ask, do not guess. Reflect the intent back in your own words and name your assumptions out loud. Keep asking until the requirement is unambiguous, then say so.
 
@@ -193,7 +192,7 @@ Conventions used below:
 
 **Guidelines** — Write only what was agreed in `S1`. No new scope, no solution design, no hedging. Concise. If you need a decision to write the spec, ask instead of inventing one.
 
-**Exit** — `G3` (human): needs rework → `S1`; approved or edited by hand → `S3`.
+**Exit** — `G3` (human): approved or edited by hand → `S3`. Rework is not an exit: a spec that still needs changes is changed here, in this state.
 
 **Transitions** —
 
@@ -201,7 +200,7 @@ Conventions used below:
 - `/proceed q` → error: no short circuit out of a spec review.
 - `/proceed n` → `S1` (abort: the record is cleared; a plan of this iteration — which only a rework round trip can have produced — is marked `aborted`). The spec edits made so far stay in the scope's `specs/`; the notice asks the human to note what is still unimplemented.
 - `/proceed s` → noop with a warning: this session owns this scope's iteration.
-- any other message → `S1` (`G3` rework). Deliberately unconditional: a question about the wording is treated exactly like a request to change it, because telling the two apart would be a decision point of its own. Chat never stays in this state.
+- any other message → stays. Deliberately undifferentiated: a question about the wording and a request to change it are the same thing here, and the answer to both is an edit in place. No agent edge leaves `S2`, so `/proceed n` is the only way back to `S1` — and it aborts the iteration.
 - `workflow_advance` → not available. `G3` is a human gate.
 - no input → stays.
 - `/workflow improve` / `/workflow project` → the other scope, aborting the turn in flight.
@@ -218,19 +217,19 @@ Conventions used below:
 
 **Entered from** — `G3` (spec approved), `G5` (could not follow the plan — needs an iteration of the session's own, so never from a pass started at `G0`).
 
-**Guidelines** — Plan one iteration only. Steps must be concrete and verifiable. Do not plan beyond the spec — if the plan needs more than the spec allows, you have found a spec gap: say so and take the work back yourself with `workflow_advance({ state: "S1" })`. Verify your own plan before writing the iteration record it is unambiguous.
+**Guidelines** — Plan one iteration only. Steps must be concrete and verifiable. Do not plan beyond the spec — if the plan needs more than the spec allows, you have found a spec gap: say so and take the work back yourself with `workflow_advance({ state: "S1" })`. Verify your own plan before writing the iteration record it is unambiguous. The plan may also name bash commands the work needs — including one deferred from an earlier state — and what each possible outcome would implicate, so `S4` can act on them without stopping to ask.
 
 **Exit** — `G4` (agent): something unclear or out of spec → `S1`, which passes the human the plan that is now stuck; plan unambiguous → `S4` and implement it. This is an agent-only gate: it exists to make you slow down and think, not to ask permission.
 
 **Transitions** —
 
 - `workflow_advance({ state: "S4" })` → `S4`, passing `G4`.
-- `workflow_advance({ state: "S1" })` → `S1`. The plan stays on disk, the iteration stays open — paused, still held by this session — and no turn is started: the agent is already in one. This is a takeover by the agent, and the mirror of a human message: it says the plan cannot be finished, not that it is finished.
+- `workflow_advance({ state: "S1" })` → `S1`. The plan stays on disk, the iteration stays open — paused, still held by this session — and no turn is started: the agent is already in one. It says the plan cannot be finished, not that it is finished, and it is the only way back that keeps the iteration open.
 - any other `workflow_advance` target → error: only `S1` and `S4` are exits from here.
 - `/proceed`, `/proceed q` → error: the human has no gate here; only you can leave this state.
 - `/proceed n` → `S1` (abort: the unfinished plan is marked `aborted` and the record cleared; the file is moved to the scope's `archive/` when the next iteration starts).
 - `/proceed s` → noop with a warning: this session owns this scope's iteration.
-- any other message → `S1`. A message here is never a request, it is the human taking the work back — whether while you are planning or after the session was resumed and you are idle. An interrupt does not move anything: the state stays, the record stays held, and the unfinished plan stays on disk until a message takes the work back.
+- any other message → stays. A message reaches you mid-plan or after a resume, and the state does not change. Whether it means the plan must change is your judgement, not the machine's: if it cannot be finished as specified, take the work back with `workflow_advance({ state: "S1" })`. An interrupt moves nothing either: the state stays, the record stays held, and the unfinished plan stays on disk.
 - no `workflow_advance` → stays. Not finishing the plan is not a transition.
 - `/workflow improve` / `/workflow project` → the other scope, aborting the turn in flight.
 
@@ -258,7 +257,7 @@ Conventions used below:
 - `/proceed`, `/proceed q` → error: the human has no gate here.
 - `/proceed n` → `S1` (abandon the pass: the unfinished implementation is dropped, the plan marked `aborted` and the record cleared — or, without an iteration, nothing is marked and nothing is cleared).
 - `/proceed s` → switch to the session owning the current scope's iteration, or an error if nothing is unfinished. In an iteration of your own that is a warning: you are already there.
-- any other message → `S1`, exactly as in `S3`: a message is a takeover, not a request.
+- any other message → stays, exactly as in `S3`: a message is conversation. Whether it means the plan has to change is your judgement — say so and go back with `workflow_advance({ state: "S3" })`.
 - no `workflow_advance` → stays. Working, testing and fixing are all inside this state.
 - `/workflow improve` / `/workflow project` → the other scope, aborting the turn in flight.
 
@@ -441,7 +440,7 @@ The plugin is loaded for this project only, so every session in it shares one wo
 - `/workflow disable` is the kill switch: the state machine stops governing this session immediately — normal tools are restored and the label is cleared — for both scopes. It does nothing else: the record files, both `PLAN.md` files and the session's states are left exactly as they are, so `/workflow enable` and a restart both return the session to the scope it was in and to the state each scope had — an iteration stays frozen, not freed.
 - Resilience comes from two things, neither of which is a safer way of turning the plugin off: abstaining from turning it off, and repair mode catching a state the plugin cannot explain. The plugin never disables itself.
 - It affects only the session it is typed in. Other sessions keep their own state. Nothing about disabling is persisted: `/reload` or a restart brings the workflow back, and removing `.pi/settings.json` turns it off for good.
-- `/workflow improve` is the opposite escape: it moves the session to the workflow scope from wherever it is, aborting any running turn first. A session stuck in `S3`, or blocked in `S1`, can always go and work on the plugin.
+- `/workflow improve` is the opposite escape: it moves the session to the workflow scope from wherever it is, aborting any running turn first and starting none. A session stuck in `S3`, or blocked in `S1`, can always go and work on the plugin.
 
 ### What the agent sees
 
@@ -452,9 +451,13 @@ The plugin is loaded for this project only, so every session in it shares one wo
 
 ### Handover
 
-- A command never reaches the model, so a human gate that hands the baton to the agent would leave it idle in the new state — and in `S2`–`S4` the only way to give it a turn is a message, which takes the work back to `S1`. Each such transition therefore sends one custom message that starts a turn: `S1` → `S2`, `S2` → `S3`, `S5` → `S4`, and a scope switch into `S1`, `S2`, `S3` or `S4`.
-- The message names the new state and what to do, is shown in the transcript, and is a custom message rather than a user message, so it is not itself read as a takeover. For a scope switch it says the work on disk is unchanged.
-- Agent-owned moves do not notify: `S3` → `S4`, `S4` → `S6` and the two backward edges `S3` → `S1` and `S4` → `S3` already happen inside a turn. Neither does `IDLE` → `S1` (the human's message is the turn), `IDLE` → `S5`, or a switch into `IDLE`, `S5`, `S6` or `S7`.
+- A command never reaches the model, so a state change it makes is invisible to the agent, which was not in that turn. Every command-driven state change therefore writes one line into the transcript: the new state, and what to do — or not to do — there. The line is a custom message, not a user message, and it is displayed, so a notice that is missing can be seen while the workflow itself is being worked on.
+- The split is a rule, not a habit: a **user message** is only ever text the human typed and submitted, exactly as they wrote it, with nothing added — no state name, no explanation, no relabelling of what they said. Everything the plugin has to say is a custom message, and displayed, so the agent can always tell what its human instructed from what the machine inferred or nudged. The one user message a command may produce is the editor text the `/proceed` key carries with it (see Commands); no other path in the plugin speaks as the human.
+- Where the destination state expects the agent to act now, the line starts a turn with it: `S1` → `S2`, `S2` → `S3`, `S5` → `S4`. Unless the human used the `/proceed` key and it carried text: then the line is written without starting anything and the human's own message starts the turn (see Commands).
+- Everywhere else the line is a notice only, and no turn is started: `IDLE` → `S1`, `IDLE` → `S5`, `S6` → `S5`, and `/proceed n` → `S1`. `S5` waits for the human to describe the fix and `S1` waits for the human to talk, so a turn there would be noise.
+- **A scope switch starts no turn, whatever state it lands in.** Switching is the human moving to speak, not asking the plugin to work: a turn there would either get in front of the message they came to type, or demand an answer they did not ask for. So a switch writes its line and stops, and the agent's next turn is the human's next message, read with that state's own prompt. The line is the scope one for `S1`–`S4` — *you are in the <scope> scope, still in <state>; the work on disk is unchanged, continue it when the human says to* — the state's ordinary notice for `S5`–`S7`, and nothing for `IDLE`, where the badge and the notification are the only sign of the switch. `S1` is the clearest case: the scope is entered with nothing running, and the first thing the human says is the go, exactly as from `IDLE`.
+- No notice for a change **into** `IDLE`: it is the one state where any message moves the machine, so the line would first be read in `S1`, where it no longer applies. Silent for that reason: the `S7` selector going to `IDLE`, and a scope switch into `IDLE`.
+- Agent-owned moves do not notify: `S3` → `S4`, `S4` → `S6` and the two backward edges `S3` → `S1` and `S4` → `S3` already happen inside a turn, and the agent knows where it is.
 - A state-changing command is refused while a turn is running (see Busy turn). `/proceed n`, `/workflow improve` and `/workflow project` are the ones that act mid-turn, because they abort the run first; the notice is therefore always sent from an idle session.
 
 ### Running commands
@@ -464,13 +467,20 @@ The plugin is loaded for this project only, so every session in it shares one wo
 - An approved command runs through the local shell backend directly, not through the `bash` tool: that tool is inactive exactly in the states that need this one, and a nested call would be blocked by the plugin's own `tool_call` handler. Its exit code becomes the tool result's error flag, and its output is truncated like any other tool output.
 - Every call is asked — an approved command does not approve the next one. Denial comes back as an ordinary tool result, so the agent carries on without the command instead of failing the turn.
 - Searching is not a command: where the shell is gated, `grep`, `find` and `ls` answer it without an approval; where the shell is free, the shell answers it and the trio is not switched on beside it.
+- **Asking is a last resort, not a habit.** The agent never calls `bash_approved` for information that `read`, `grep`, `find` or `ls` can produce. That is a hard rule, not a preference. The tool exists for what is not on disk: an `npm` invocation, a `curl` request, the state of running processes.
+- **The approval ends the work, it does not start it.** Everything that does not depend on the command's output is done first, so that approving it produces an answer a few seconds later instead of starting the real work. Afterwards the agent may carry on in the same turn: the human is at the keyboard once the key is pressed.
+- **A command that serves a later state waits for it.** If the work the command serves belongs to a state further along, the agent does not ask for it now: it may name the command, say what it would be for, and stops IFF that would be relevant in the current state. It may also persist planned bash commands in the plan (S3) including which decisions their outcome would shape.
+- These three rules are carried by the shell line of every gated state's prompt: one statement, present in every state that has the tool, never a per-state copy. The tool description repeats the first two, because it is read at the moment the agent decides to call.
+- Nothing enforces them: the plugin still runs whatever the human approves, and an out-of-scope command can still be approved. They are conventions, like the rest of a state prompt (see Enforcement).
 - A read-only tool the human configured stays theirs: it is not taken away where the shell is free, and `/workflow disable` restores exactly the set the human had. Only the tools this plugin invents — `bash_approved`, `workflow_advance`, `workflow_state` — prove that a set was already governed; an active `grep`, `find` or `ls` proves nothing, because the human may have put it there.
 
 ## Pi UX
 
-The state is a badge on the **editor's bottom border**: right-aligned, flush with the terminal edge, just below the input. Every state carries one disambiguating word next to the number — `IDLE`, `S1 (ALIGN)`, `S2 (SPEC)`, `S3 (PLAN)`, `S4 (IMPLEMENT)`, `S5 (QUICK)`, `S6 (TEST)`, `S7 (NOTES)`, `S8 (REPAIR)` — and the workflow scope adds its own: `S3 (PLAN · WORKFLOW)`. `S8 (REPAIR)` is never scope-marked, because repair is session-wide. Bold and colour-coded: accent in `S1`–`S3` and `S5`, success in `S4`, warning at `S6`, error in repair, when blocked by another session, and for `S8`. Being blocked is colour only, with no marker character. It costs no extra line.
+The state is a badge on the **editor's bottom border**: right-aligned, flush with the terminal edge, just below the input. Every state carries one disambiguating word next to the number — `IDLE`, `S1 (ALIGN)`, `S2 (SPEC)`, `S3 (PLAN)`, `S4 (IMPLEMENT)`, `S5 (QUICK)`, `S6 (TEST)`, `S7 (NOTES)`, `S8 (REPAIR)` — and the workflow scope adds its own: `S3 (PLAN · WORKFLOW)`, and `IDLE (WORKFLOW)` right after `/workflow improve`. `S8 (REPAIR)` is never scope-marked, because repair is session-wide. Bold and colour-coded: accent in `S1`–`S3` and `S5`, success in `S4`, warning at `S6`, error in repair, when blocked by another session, and for `S8`. Being blocked is colour only, with no marker character. It costs no extra line.
 
 A session that holds no iteration record **in the current scope** is in a **quick pass**, and in the three states where one can be live (`S4`–`S6`) the badge says so: `S4 (IMPLEMENT · NO ITERATION)`, or `S4 (IMPLEMENT · WORKFLOW · NO ITERATION)` in the workflow scope. The marker is text rather than another colour, because what it announces is an absence — no plan, no approved spec, `S4` → `S3` refused — and that is worth reading in words; the colour stays the state's own. Outside `S4`–`S6` having no iteration is normal, so those states stay unmarked. The project scope is unmarked because it is the default; the workflow scope is marked in words so you can see at a glance which tree you are about to edit.
+
+The most common command has a key: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered beside it as the fallback. Both are `P` for proceed and neither is taken: pi already uses `ctrl+shift+p` for model cycling, kitty's own shortcuts live in `ctrl+shift` and not `ctrl+alt`, and macOS binds neither. `super` only reaches the program if the terminal reports the modifier separately and pi asks for it — kitty can, but that is a claim to check by hand rather than to assume — which is why the fallback exists. The pair is literal and belongs to the plugin, not to `keybindings.json`, so rebinding is a code change; `/hotkeys` lists both, and one that turns out not to be delivered is removed rather than left dead.
 
 Why not the footer: `setStatus()` always renders on a third footer line, and `setFooter()` would replace a footer that other plugins also write to. The editor's bottom border (`renderBottomBorder`, via `setEditorComponent`) is an existing line directly under the input that belongs to this plugin alone.
 
@@ -492,10 +502,10 @@ The plugin is always loaded in this repository: `.pi/settings.json` lists `../wo
 
 ### Manual checks
 
-Some behaviour can only be verified by hand, in a TUI. Run these after touching the badge, the dialogs, the iteration records, the scope machinery or the tools:
+Some behaviour can only be verified by hand, in a TUI. Run these after touching the badge, the dialogs, the iteration records, the scope machinery, the tools or the shortcut:
 
 1. Badge: right-aligned on the editor's bottom border, coloured per state, gone after `/workflow disable` and the default editor is back.
-2. `S7`: the two options land in the workflow scope and in `IDLE`; dismissing and then typing keeps the session in `S7` and reopens the selector; `/proceed` reopens it too.
+2. `S7`: the two options land in the workflow scope and in `IDLE`, neither starting a turn; dismissing and then typing keeps the session in `S7` and reopens the selector; `/proceed` reopens it too.
 3. Bash approval: shows command, purpose and `why_safe`; approving runs it and its output reaches the agent; denying is an ordinary tool result, not a failed turn.
 4. Discovery: in `S1` the agent calls `ls`/`grep`/`find` without any dialog, and in `S4` it uses the shell for the same; a `grep` the human configured is still there after `/workflow disable`, and one the plugin merely lent is gone.
 5. Two sessions: the second is blocked in `S1` with a red badge and the warning; `/proceed` names the holder and the scope; `/proceed s` switches and the switched-to session focuses the iteration's scope; a holder in `S6` offers the switch/close dialog.
@@ -505,12 +515,18 @@ Some behaviour can only be verified by hand, in a TUI. Run these after touching 
 9. Disabled holder: `/workflow disable` in a session that holds an iteration, then `/workflow enable` — it comes back in the iteration it was in, not in `IDLE`, and `/workflow` names the same id. The same after a restart.
 10. Disabled quick pass: `/proceed q` from `IDLE`, `/workflow disable`, `/workflow enable` — it comes back in `S5` with no record (`/workflow` says `free`), not in `IDLE`.
 11. Parallel work: with one session holding an iteration in `S2`, a second session runs `/proceed q` and walks `S5` → `S4` → `S6` without a warning; `workflow_state` reports no iteration for it, and the badge carries `· NO ITERATION` in all three states. A third session is still blocked in `S1` by the first.
-12. Scopes: `/workflow improve` from a project `IDLE` lands in `S1 (ALIGN · WORKFLOW)` with a turn; `/workflow project` returns without starting anything, `IDLE` included; the badge carries `· WORKFLOW`; `S4` in the project scope refuses to edit `workflow/` and `S4` in the workflow scope refuses to edit `src/`; both scopes' states survive a restart.
+12. Scopes: `/workflow improve` from a project `IDLE` lands in `IDLE (WORKFLOW)` without starting anything, and the next message starts `S1`; a switch into a paused `S2`–`S4` writes the scope line and starts no turn, and the next message continues it; `/workflow project` returns without starting anything, `IDLE` included; the badge carries `· WORKFLOW`; `S4` in the project scope refuses to edit `workflow/` and `S4` in the workflow scope refuses to edit `src/`; both scopes' states survive a restart.
 13. Two iterations: hold an iteration in each scope, `/proceed n` in one, and the other's plan, record and id are untouched.
-14. Forced repair: `/workflow repair` from `S6`, from `IDLE` and from the project scope lands in `S8 (REPAIR)` with the notice; `edit` and `write` work there even when the session's baseline is unknown, an edit outside `workflow/` is refused, `/proceed` is rejected, `/workflow` still reports both scopes, and a restart returns the session to the state it had before the command.
+14. Chat and notices: a message in `S2`, `S3` or `S4` leaves the badge where it is and aborts no turn; `/proceed q` from `IDLE` and from `S6` writes one visible notice line and starts no turn; `/proceed n` in `S3` writes the abort notice; a change into `IDLE` writes nothing.
+15. Forced repair: `/workflow repair` from `S6`, from `IDLE` and from the project scope lands in `S8 (REPAIR)` with the notice; `edit` and `write` work there even when the session's baseline is unknown, an edit outside `workflow/` is refused, `/proceed` is rejected, `/workflow` still reports both scopes, and a restart returns the session to the state it had before the command.
+16. The key: in `S1`, type a sentence and press `⌘P`; in a fresh `S1`, the same with `⌃⌥P`. Whichever arrives moves the session to `S2`, and the sentence appears in the transcript as the human's own message — not folded into the workflow's line — and is the last thing in the agent's first request there, after the handover line; that is the moment to note which of the two keys works on this machine and delete the other. Text beginning with `/` arrives as plain text, not as a command. Pressed in `S3` (no forward step) it writes the error and leaves the text in the editor; in `S6` it lands in `S7` and the text is still there; pressed while the agent is mid-turn it refuses and sends nothing. With an empty editor it is plain `/proceed`.
 
 ## Commands
 
-We need a way for the human to unambiguously advance states: `/proceed`, `/proceed q` for a quick pass, `/proceed n` to abandon the current pass and `/proceed s` to switch to the session owning the iteration. `/workflow` reports both scopes, `/workflow improve` and `/workflow project` switch between them, `/workflow repair` forces repair mode from any state, and `/workflow enable|disable` switches the plugin off and on. Commands that do not apply in the current state are answered with an error, never ignored. Chat is the default input and does not change the state, with two exceptions: in `IDLE` any message starts an iteration, and in `S2`–`S4` any message takes the work back to `S1`. `S7` uses a selector instead of a command.
+We need a way for the human to unambiguously advance states: `/proceed`, `/proceed q` for a quick pass, `/proceed n` to abandon the current pass and `/proceed s` to switch to the session owning the iteration. `/workflow` reports both scopes, `/workflow improve` and `/workflow project` switch between them, `/workflow repair` forces repair mode from any state, and `/workflow enable|disable` switches the plugin off and on. Commands that do not apply in the current state are answered with an error, never ignored. Chat is the default input and changes nothing about the state, with one exception: in `IDLE` any message starts an iteration. `S7` uses a selector instead of a command; a message there is swallowed and reopens it.
 
 Three dialogs, each decided with a single keypress: the `S7` selector, the `S6` conflict dialog (*switch* / *close and continue*), and the bash approval showing command, purpose and reason.
+
+Typing `/proceed` is not the only way to send it: the key in Pi UX runs the same bare command — same guards, same errors, same notices, no argument, so `q`, `n` and `s` still have to be typed — in both scopes alike.
+
+The key carries the editor with it, and the state moves first, under exactly the rules of the row it is in, the mid-turn refusal included. Only when it actually moved is the text, if there is any, sent in the state it landed in: as the human's own message, the last thing in the request that starts the transition's turn. So the answer typed in `S1` is the first thing `S2` reads, and the state being left never sees it. Where the transition has a line of its own to hand the agent, that line is written without starting anything and the human's message is what starts the turn — the agent reads the two together, the machine's line first and the human's words last. When the state does not move — an error, the refusal mid-turn, `S7`'s selector — or it lands where chat is swallowed (`S6` → `S7`), the text stays in the editor untouched. An empty or whitespace-only editor makes the key indistinguishable from `/proceed`.

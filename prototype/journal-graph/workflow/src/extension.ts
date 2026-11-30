@@ -83,13 +83,14 @@ import {
 	handoverFor,
 	label,
 	labelColor,
+	noticeFor,
 	parseCommandArg,
 	policy,
 	resolve,
 	resolveAdvance,
 	shortId,
 	statePrompt,
-	switchHandover,
+	switchLine,
 	type State,
 } from "./machine.ts";
 
@@ -104,6 +105,14 @@ const STATUS_KEY = "workflow";
 const HEADLESS_ENV = "PI_WORKFLOW";
 const CLOSED_NOTICE =
 	"This session's workflow was closed by another session. It is back in IDLE; its old state is not reused.";
+/**
+ * The keys that send `/proceed` with whatever the editor holds. `super` only arrives if the
+ * terminal reports the modifier separately (the Kitty keyboard protocol), so the second is the
+ * fallback that needs nothing special. Both are registered, because a key that cannot be
+ * delivered is a claim to test, not to assume.
+ */
+const PROCEED_KEYS = ["super+p", "ctrl+alt+p"] as const;
+const PROCEED_KEY_DESCRIPTION = "Advance the workflow state with the text in the editor (same as /proceed)";
 
 /**
  * pi defines `powershell` as a built-in tool on every platform, even though it is
@@ -732,38 +741,85 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		if (choice === "Work on the workflow") {
 			// The same switch as /workflow improve: in the workflow scope's own S7 it is a
 			// noop with a warning, so the selector's content never varies by scope.
-			await switchScope(ctx, "workflow", { start: true });
+			await switchScope(ctx, "workflow");
 		} else if (choice === "Back to idle") applyState(ctx, "IDLE");
 		// Dismissed: stay in S7. /proceed reopens the selector.
 	}
 
 	/**
-	 * Commands never reach the model, so a human gate that hands the baton to the
-	 * agent would leave it idle in the new state — and in S2–S4 the only way to give
-	 * it a turn is a message, which takes the work back to S1. This starts the turn.
+	 * Commands never reach the model. A change that hands the baton to the agent starts a
+	 * turn with one line, so it does not sit idle in the new state waiting for a message.
+	 * `startTurn: false` writes the same line without starting anything, which is what a
+	 * change carrying the human's own message does: that message starts the turn.
 	 */
-	async function sendTurn(ctx: ExtensionContext, content: string, details: Record<string, unknown>): Promise<void> {
+	async function sendTurn(
+		ctx: ExtensionContext,
+		content: string,
+		details: Record<string, unknown>,
+		options?: { startTurn?: boolean },
+	): Promise<void> {
 		if (!enabled || repair) return;
+		const startTurn = options?.startTurn ?? true;
 		const message = { customType: CHANGE_ENTRY, content, display: true, details };
 
 		if (ctx.isIdle()) {
-			pi.sendMessage(message, { triggerTurn: true });
+			pi.sendMessage(message, { triggerTurn: startTurn });
 			return;
 		}
 		// Mid-turn: the request in flight carries the old state's prompt and tools.
 		const waitForIdle = (ctx as Partial<ExtensionCommandContext>).waitForIdle;
 		if (typeof waitForIdle === "function") {
 			await waitForIdle.call(ctx);
-			pi.sendMessage(message, { triggerTurn: true });
+			pi.sendMessage(message, { triggerTurn: startTurn });
 			return;
 		}
-		pi.sendMessage(message, { deliverAs: "followUp", triggerTurn: true });
+		pi.sendMessage(message, { deliverAs: "followUp", triggerTurn: startTurn });
 	}
 
-	async function handover(ctx: ExtensionContext, from: State, to: State): Promise<void> {
+	/**
+	 * The one place the plugin speaks as the human. It carries exactly the text they submitted —
+	 * nothing added, nothing reworded — because that is the difference the agent relies on
+	 * between an instruction and a notice.
+	 */
+	function sendHumanText(ctx: ExtensionContext, text: string): void {
+		if (ctx.isIdle()) pi.sendUserMessage(text);
+		else pi.sendUserMessage(text, { deliverAs: "followUp" });
+	}
+
+	/**
+	 * The same line, for a change that starts no turn: it reaches the transcript, so the
+	 * agent reads it on its next request, and nothing else happens. Displayed, so a
+	 * missing notice is visible while the workflow itself is being worked on.
+	 */
+	async function sendNotice(ctx: ExtensionContext, content: string, details: Record<string, unknown>): Promise<void> {
+		if (!enabled || repair) return;
+		const message = { customType: CHANGE_ENTRY, content, display: true, details };
+
+		if (ctx.isIdle()) {
+			pi.sendMessage(message, { triggerTurn: false });
+			return;
+		}
+		const waitForIdle = (ctx as Partial<ExtensionCommandContext>).waitForIdle;
+		if (typeof waitForIdle === "function") {
+			await waitForIdle.call(ctx);
+			pi.sendMessage(message, { triggerTurn: false });
+			return;
+		}
+		pi.sendMessage(message, { deliverAs: "followUp", triggerTurn: false });
+	}
+
+	async function announce(ctx: ExtensionContext, from: State, to: State, carried?: string): Promise<void> {
 		const content = handoverFor(from, to);
-		if (!content || from === to) return;
-		await sendTurn(ctx, content, { from, to });
+		if (content !== null && from !== to) {
+			// With the human's own words along, the line must not start the turn: their message
+			// does, so the agent reads both in one request, the machine's line first.
+			await sendTurn(ctx, content, { from, to }, { startTurn: carried === undefined });
+			if (carried !== undefined) sendHumanText(ctx, carried);
+			return;
+		}
+		const notice = noticeFor(from, to, { scope: current, quickPass: quickPass[current] });
+		if (notice !== null) await sendNotice(ctx, notice, { from, to });
+		if (carried !== undefined) sendHumanText(ctx, carried);
 	}
 
 	/**
@@ -806,15 +862,12 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 	 * resumes its own. A running turn is aborted first — its prompt and permissions were
 	 * built for the scope we are leaving.
 	 *
-	 * `start` is the difference between the two switches: `/workflow improve` and the `S7`
-	 * selector are the intent to work on the workflow, so an `IDLE` target begins aligning;
-	 * `/workflow project` is a return and resumes `IDLE` as it is.
+	 * The two switches are one switch: `improve` and `project` name a destination and
+	 * nothing else. Neither turns an `IDLE` target into `S1`, and neither starts a turn —
+	 * the human switched in order to speak in that scope, so the next turn is their own
+	 * message. What the switch writes is at most one line (`switchLine`).
 	 */
-	async function switchScope(
-		ctx: ExtensionContext,
-		to: Scope,
-		options?: { start?: boolean },
-	): Promise<void> {
+	async function switchScope(ctx: ExtensionContext, to: Scope): Promise<void> {
 		if (repair) {
 			ctx.ui.notify("Repair mode: the scopes are not available here. Fix the plugin and restart pi.", "error");
 			return;
@@ -827,9 +880,6 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 
 		const from = current;
 		current = to;
-		// Starting work in an `IDLE` scope is the same as any first message there: it begins
-		// aligning. A return (`/workflow project`) leaves it `IDLE`.
-		if (options?.start === true && states[to] === "IDLE") states[to] = "S1";
 		persist(ctx);
 		refreshBlocked(ctx, to);
 		checkConsistency(ctx);
@@ -837,8 +887,8 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		syncLabel(ctx);
 		if (repair) return;
 
-		const content = switchHandover(to, states[to]);
-		if (content) await sendTurn(ctx, content, { from, to, state: states[to] });
+		const line = switchLine(to, states[to], quickPass[to]);
+		if (line) await sendNotice(ctx, line, { from, to, state: states[to] });
 		ctx.ui.notify(
 			`Switched from the ${from} scope to the ${to} scope: ${label(states[to], { repair: false, quickPass: quickPass[to], scope: to })}.`,
 			"info",
@@ -1001,11 +1051,6 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			applyState(ctx, "S1");
 			return;
 		}
-		if (effect === "takeover") {
-			if (!ctx.isIdle()) ctx.abort();
-			applyState(ctx, "S1");
-			return;
-		}
 		if (effect === "swallow") {
 			void openSelector(ctx);
 			return { action: "handled" };
@@ -1068,9 +1113,136 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		return undefined;
 	});
 
+
 	// ------------------------------------------------------------------
 	// /proceed
 	// ------------------------------------------------------------------
+
+	/**
+	 * `/proceed` in full, for the command and for the key. `carried` is the text the human had in
+	 * the editor when they pressed the key: their own words, so they may become a user message —
+	 * but only where the state really moved (see `announce`).
+	 */
+	async function proceed(raw: string, ctx: ExtensionContext, carried?: string): Promise<void> {
+		if (!enabled) {
+			ctx.ui.notify("The workflow is disabled in this session. /workflow enable turns it back on.", "error");
+			return;
+		}
+		checkConsistency(ctx);
+		if (repair) {
+			ctx.ui.notify(
+				`Repair mode (${REPAIR_STATE}): fix the plugin, then restart pi. Iteration record file: ${recordPath(ctx, current)}`,
+				"error",
+			);
+			return;
+		}
+
+		const arg = parseCommandArg(raw);
+		if (arg === null) {
+			ctx.ui.notify(
+				`Unknown argument "${raw.trim()}". Use /proceed, /proceed q, /proceed n or /proceed s.`,
+				"error",
+			);
+			return;
+		}
+
+		const outcome = resolve(state(), arg);
+		const from = state();
+		// The prompt in flight was built for the old state. Changing it underneath
+		// leaves the agent acting on instructions that no longer hold, so refuse
+		// instead of applying it. `/proceed n` is the exception: it stops the run.
+		const changesState =
+			outcome.kind === "move" || outcome.kind === "start-iteration" || outcome.kind === "abort";
+		if (changesState && arg !== "n" && !ctx.isIdle()) {
+			ctx.ui.notify(
+				`The agent is mid-turn: no state change now. Wait for it to finish, or press Esc. Still in ${state()} (${current} scope).`,
+				"error",
+			);
+			return;
+		}
+		switch (outcome.kind) {
+			case "abort": {
+				const scope = current;
+				const record = readIterationRecord(recordPath(ctx, scope));
+				const me = ctx.sessionManager.getSessionId();
+				const mine = record && record.sessionId === me ? record : null;
+				if (!mine) {
+					// A pass without an iteration has nothing to mark or release; it is
+					// simply abandoned. `S1` holds no pass of its own.
+					if (!QUICK_PASS_STATES.includes(state())) {
+						ctx.ui.notify("There is nothing to abandon: this session holds no iteration.", "error");
+						return;
+					}
+					if (!ctx.isIdle()) ctx.abort();
+					clearScratch(rootOf(ctx.cwd, scope));
+					applyState(ctx, outcome.to);
+					await announce(ctx, from, outcome.to);
+					ctx.ui.notify(
+						"Quick pass abandoned. It had no plan and no iteration, so there is nothing to mark and nothing to release.",
+						"info",
+					);
+					return;
+				}
+				if (!ctx.isIdle()) ctx.abort();
+				markPlan(planPath(ctx, scope), templatePath(ctx), "aborted", mine.iterationId);
+				clearScratch(rootOf(ctx.cwd, scope));
+				clearIterationRecord(recordPath(ctx, scope), me);
+				// We ended the iteration ourselves: without this, the next consistency check
+				// would read the missing record as a lost one and warn about it.
+				heldIteration[scope] = false;
+				lostIterationNoticed[scope] = false;
+				applyState(ctx, outcome.to);
+				await announce(ctx, from, outcome.to);
+				ctx.ui.notify(
+					`Iteration ${mine.iterationId} aborted (${scope} scope). Its plan is marked aborted and moves to ${archiveDirOf(ctx.cwd, scope)}/ when the next iteration starts. Spec edits stay in ${specsDirOf(ctx.cwd, scope)}/ — note what is not implemented yet as TODO there. /proceed starts the next iteration.`,
+					"info",
+				);
+				return;
+			}
+			case "move":
+			case "start-iteration": {
+				// Announce the intended destination: entering `S7` opens the selector, and its
+				// answer may already have moved on by the time this resumes.
+				const to = outcome.to;
+				const moved = await guardedMove(ctx, to);
+				const stayed = states[current] === to;
+				// The human's text travels only where the state really changed and the destination
+				// accepts a message. An extension-sent user message is not swallowed by the `input`
+				// handler, so carrying one into `S7` would start a turn in a state that owns no input.
+				const travel =
+					carried !== undefined && (moved || stayed) && chatEffect(to) !== "swallow" ? carried : undefined;
+				if (moved || stayed) await announce(ctx, from, to, travel);
+				// Cleared only now: a move that announced nothing never read the editor.
+				if (travel !== undefined) ctx.ui.setEditorText?.("");
+				return;
+			}
+			case "switch": {
+				const holder = readIterationRecord(recordPath(ctx, current));
+				if (!holder) {
+					ctx.ui.notify(
+						`/proceed s: nothing is unfinished in the ${current} scope, there is no session to switch to.`,
+						"error",
+					);
+					return;
+				}
+				if (holder.sessionId === ctx.sessionManager.getSessionId()) {
+					ctx.ui.notify(
+						`/proceed s: this session already holds the ${current} scope (${holder.state}). Nothing to switch to.`,
+						"warning",
+					);
+					return;
+				}
+				await switchToHolder(ctx, holder);
+				return;
+			}
+			case "selector":
+				await openSelector(ctx);
+				return;
+			case "error":
+				ctx.ui.notify(outcome.message, "error");
+				return;
+		}
+	}
 
 	pi.registerCommand("proceed", {
 		description: "Advance the workflow state (q = quick pass, n = abandon the current pass, s = switch session)",
@@ -1078,113 +1250,21 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			["q", "n", "s"]
 				.filter((a) => a.startsWith(prefix))
 				.map((a) => ({ value: a, label: a })),
-			handler: async (raw, ctx) => {
-			if (!enabled) {
-				ctx.ui.notify("The workflow is disabled in this session. /workflow enable turns it back on.", "error");
-				return;
-			}
-			checkConsistency(ctx);
-			if (repair) {
-				ctx.ui.notify(
-					`Repair mode (${REPAIR_STATE}): fix the plugin, then restart pi. Iteration record file: ${recordPath(ctx, current)}`,
-					"error",
-				);
-				return;
-			}
-
-			const arg = parseCommandArg(raw);
-			if (arg === null) {
-				ctx.ui.notify(
-					`Unknown argument "${raw.trim()}". Use /proceed, /proceed q, /proceed n or /proceed s.`,
-					"error",
-				);
-				return;
-			}
-
-			const outcome = resolve(state(), arg);
-			const from = state();
-			// The prompt in flight was built for the old state. Changing it underneath
-			// leaves the agent acting on instructions that no longer hold, so refuse
-			// instead of applying it. `/proceed n` is the exception: it stops the run.
-			const changesState =
-				outcome.kind === "move" || outcome.kind === "start-iteration" || outcome.kind === "abort";
-			if (changesState && arg !== "n" && !ctx.isIdle()) {
-				ctx.ui.notify(
-					`The agent is mid-turn: no state change now. Wait for it to finish, or press Esc. Still in ${state()} (${current} scope).`,
-					"error",
-				);
-				return;
-			}
-			switch (outcome.kind) {
-				case "abort": {
-					const scope = current;
-					const record = readIterationRecord(recordPath(ctx, scope));
-					const me = ctx.sessionManager.getSessionId();
-					const mine = record && record.sessionId === me ? record : null;
-					if (!mine) {
-						// A pass without an iteration has nothing to mark or release; it is
-						// simply abandoned. `S1` holds no pass of its own.
-						if (!QUICK_PASS_STATES.includes(state())) {
-							ctx.ui.notify("There is nothing to abandon: this session holds no iteration.", "error");
-							return;
-						}
-						if (!ctx.isIdle()) ctx.abort();
-						clearScratch(rootOf(ctx.cwd, scope));
-						applyState(ctx, outcome.to);
-						ctx.ui.notify(
-							"Quick pass abandoned. It had no plan and no iteration, so there is nothing to mark and nothing to release.",
-							"info",
-						);
-						return;
-					}
-					if (!ctx.isIdle()) ctx.abort();
-					markPlan(planPath(ctx, scope), templatePath(ctx), "aborted", mine.iterationId);
-					clearScratch(rootOf(ctx.cwd, scope));
-					clearIterationRecord(recordPath(ctx, scope), me);
-					// We ended the iteration ourselves: without this, the next consistency check
-					// would read the missing record as a lost one and warn about it.
-					heldIteration[scope] = false;
-					lostIterationNoticed[scope] = false;
-					applyState(ctx, outcome.to);
-					ctx.ui.notify(
-						`Iteration ${mine.iterationId} aborted (${scope} scope). Its plan is marked aborted and moves to ${archiveDirOf(ctx.cwd, scope)}/ when the next iteration starts. Spec edits stay in ${specsDirOf(ctx.cwd, scope)}/ — note what is not implemented yet as TODO there. /proceed starts the next iteration.`,
-						"info",
-					);
-					return;
-				}
-				case "move":
-				case "start-iteration":
-					await guardedMove(ctx, outcome.to);
-					await handover(ctx, from, state());
-					return;
-				case "switch": {
-					const holder = readIterationRecord(recordPath(ctx, current));
-					if (!holder) {
-						ctx.ui.notify(
-							`/proceed s: nothing is unfinished in the ${current} scope, there is no session to switch to.`,
-							"error",
-						);
-						return;
-					}
-					if (holder.sessionId === ctx.sessionManager.getSessionId()) {
-						ctx.ui.notify(
-							`/proceed s: this session already holds the ${current} scope (${holder.state}). Nothing to switch to.`,
-							"warning",
-						);
-						return;
-					}
-					await switchToHolder(ctx, holder);
-					return;
-				}
-				case "selector":
-					await openSelector(ctx);
-					return;
-				case "error":
-					ctx.ui.notify(outcome.message, "error");
-					return;
-			}
-		},
+		handler: proceed,
 	});
+
+	/**
+	 * The same command from the keyboard, carrying whatever sits in the editor. The read is
+	 * optional because only a terminal has an editor; headless and RPC contexts do not.
+	 */
+	async function proceedWithEditor(ctx: ExtensionContext): Promise<void> {
+		const text = ctx.ui.getEditorText?.() ?? "";
+		await proceed("", ctx, text.trim() === "" ? undefined : text);
+	}
+
+	for (const key of PROCEED_KEYS) {
+		pi.registerShortcut(key, { description: PROCEED_KEY_DESCRIPTION, handler: proceedWithEditor });
+	}
 
 	// ------------------------------------------------------------------
 	// /workflow — kill switch, repair mode and the way between the two scopes
@@ -1298,11 +1378,9 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 					);
 					return;
 				}
-				// Only `improve` is the intent to work; `project` is a return and must leave an
-				// `IDLE` project scope `IDLE`.
-				await switchScope(ctx, verb === "improve" ? "workflow" : "project", {
-					start: verb === "improve",
-				});
+				// Only the destination differs: both switches resume the scope as it is, `IDLE`
+				// included, and neither starts a turn.
+				await switchScope(ctx, verb === "improve" ? "workflow" : "project");
 				return;
 			}
 
@@ -1401,7 +1479,7 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		name: GATED_SHELL_TOOL,
 		label: "Run command (approval required)",
 		description:
-			"Propose a shell command for human approval. State the exact command, what it does, and why it cannot modify anything out of scope. The human approves or denies with one keypress; denied commands are not run. Output is truncated to 50KB / 2000 lines.",
+			"Propose a shell command for human approval. Use it only when read, grep, find or ls cannot produce the same information: it is for what is not on disk. Do the work that does not depend on the output first, then ask, so approving the command produces the answer rather than starting the work. State the exact command, what it does, and why it cannot modify anything out of scope. The human approves or denies with one keypress; denied commands are not run. Output is truncated to 50KB / 2000 lines.",
 		promptSnippet: "Propose a shell command for approval.",
 		parameters: Type.Object({
 			command: Type.String({ description: "The exact shell command to run." }),

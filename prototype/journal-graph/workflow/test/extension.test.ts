@@ -50,6 +50,8 @@ interface SessionState {
 	statuses: Record<string, string | undefined>;
 	aborts: number;
 	switches: string[];
+	/** What sits in the editor: the only thing the `/proceed` key may speak as the human. */
+	editorText: string;
 	editorFactory?: ((tui: any, theme: any, keybindings: any) => {
 		renderBottomBorder(width: number, hidden: number): string;
 	}) | undefined;
@@ -64,6 +66,7 @@ function newSessionState(): SessionState {
 		statuses: {},
 		aborts: 0,
 		switches: [],
+		editorText: "",
 		idle: true,
 		idleWaits: 0,
 	};
@@ -83,6 +86,11 @@ function harness(root: string) {
 	const handlers = new Map<string, ((event: any, ctx: any) => unknown)[]>();
 	let active = ["read", "edit", "write", "bash", "grep", "find", "ls"];
 	const messages: { content: string; options?: { triggerTurn?: boolean; deliverAs?: string } }[] = [];
+	/** Messages the plugin sent as the human. Empty except where the editor was handed over. */
+	const userMessages: { content: unknown; options?: { deliverAs?: string } }[] = [];
+	/** Every message in order, so "the human's message is last" is testable. */
+	const sent: string[] = [];
+	const shortcuts = new Map<string, { description?: string; handler: (ctx: any) => Promise<void> | void }>();
 	const execCalls: { command: string; args: string[]; cwd?: string }[] = [];
 	let execOutcome: ExecOutcome = { stdout: "", stderr: "", code: 0, killed: false, truncated: false };
 
@@ -95,6 +103,9 @@ function harness(root: string) {
 		},
 		registerTool(tool: any) {
 			tools.set(tool.name, tool);
+		},
+		registerShortcut(key: string, options: any) {
+			shortcuts.set(key, options);
 		},
 		appendEntry(customType: string, data?: unknown) {
 			current?.entries.push({ type: "custom", customType, data });
@@ -110,9 +121,14 @@ function harness(root: string) {
 		getCommands: () => [],
 		sendMessage(message: { content: string }, options?: { triggerTurn?: boolean; deliverAs?: string }) {
 			messages.push({ content: message.content, options });
+			sent.push(`custom:${options?.triggerTurn ?? false}`);
 		},
-		sendUserMessage() {
-			throw new Error("the workflow must not fake a human message");
+		// The plugin may speak as the human only by carrying the editor text (see `sendHumanText`),
+		// so the harness records the message instead of refusing the call: the tests assert what
+		// was said and that nothing else ever is.
+		sendUserMessage(content: unknown, options?: { deliverAs?: string }) {
+			userMessages.push({ content, options });
+			sent.push("user");
 		},
 		async exec(command: string, args: string[], options?: { cwd?: string }) {
 			execCalls.push({ command, args, cwd: options?.cwd });
@@ -141,6 +157,12 @@ function harness(root: string) {
 				},
 				setStatus(key: string, text: string | undefined) {
 					opts.state.statuses[key] = text;
+				},
+				getEditorText() {
+					return opts.state.editorText;
+				},
+				setEditorText(text: string) {
+					opts.state.editorText = text;
 				},
 				async select() {
 					return selectQueue.shift();
@@ -204,6 +226,15 @@ function harness(root: string) {
 		get messages() {
 			return messages;
 		},
+		get userMessages() {
+			return userMessages;
+		},
+		get sent() {
+			return sent;
+		},
+		get shortcuts() {
+			return shortcuts;
+		},
 		get execCalls() {
 			return execCalls;
 		},
@@ -220,6 +251,13 @@ function harness(root: string) {
 			const command = commands.get("proceed");
 			assert.ok(command, "/proceed is registered");
 			await command.handler(args, ctx);
+		},
+		/** Press one of the registered keys. */
+		async shortcut(key: string, ctx: any) {
+			current = (ctx as any).__state as SessionState;
+			const shortcut = shortcuts.get(key);
+			assert.ok(shortcut, `${key} is registered`);
+			await shortcut.handler(ctx);
 		},
 		async workflow(args: string, ctx: any) {
 			current = (ctx as any).__state as SessionState;
@@ -262,6 +300,9 @@ function harness(root: string) {
 				undefined,
 				ctx,
 			);
+		},
+		toolDescription(name: string) {
+			return tools.get(name)?.description as string | undefined;
 		},
 		ctxFor: (opts: Parameters<typeof ctxFor>[0]) => {
 			const ctx = ctxFor(opts);
@@ -620,35 +661,39 @@ describe("walking the workflow", () => {
 		const { h, ctx, state } = setup();
 		await h.sessionStart(ctx);
 
-		await h.command("", ctx); // IDLE → S1: the agent is not waiting for work
-		assert.equal(h.messages.length, 0);
+		await h.command("", ctx); // IDLE → S1: a notice, the agent waits for the human
+		assert.equal(h.messages.length, 1);
+		assert.match(h.messages[0]?.content ?? "", /S1 \(ALIGN\)/);
+		assert.equal(h.messages[0]?.options?.triggerTurn, false);
 
 		await h.command("", ctx); // S1 → S2
-		assert.equal(h.messages.length, 1);
-		assert.match(h.messages[0]?.content ?? "", /S2 \(SPEC\)/);
-		assert.equal(h.messages[0]?.options?.triggerTurn, true);
+		assert.equal(h.messages.length, 2);
+		assert.match(h.messages[1]?.content ?? "", /S2 \(SPEC\)/);
+		assert.equal(h.messages[1]?.options?.triggerTurn, true);
 
 		await h.command("", ctx); // S2 → S3
-		assert.equal(h.messages.length, 2);
-		assert.match(h.messages[1]?.content ?? "", /S3 \(PLAN\)/);
+		assert.equal(h.messages.length, 3);
+		assert.match(h.messages[2]?.content ?? "", /S3 \(PLAN\)/);
 
 		await h.advance(ctx); // S3 → S4, inside the running turn
 		assert.equal(badge(state), "S4 (IMPLEMENT)", "an iteration is not a quick pass");
 		await h.advance(ctx); // S4 → S6
 		assert.equal(badge(state), "S6 (TEST)");
-		assert.equal(h.messages.length, 2, "agent-owned moves do not notify");
+		assert.equal(h.messages.length, 3, "agent-owned moves do not notify");
 	});
 
 	test("S5 → S4 hands the agreed change over", async () => {
 		const { h, ctx, state } = setup();
 		await h.sessionStart(ctx);
 		await h.command("q", ctx); // IDLE → S5
-		assert.equal(h.messages.length, 0, "S5 is a conversation");
+		assert.equal(h.messages.length, 1, "S5 is a conversation: a notice, not a turn");
+		assert.equal(h.messages[0]?.options?.triggerTurn, false);
 		// No iteration record: the badge says the pass has nothing behind it.
 		assert.equal(badge(state), "S5 (QUICK · NO ITERATION)");
 		await h.command("", ctx); // S5 → S4
-		assert.equal(h.messages.length, 1);
-		assert.match(h.messages[0]?.content ?? "", /S4 \(IMPLEMENT\)/);
+		assert.equal(h.messages.length, 2);
+		assert.match(h.messages[1]?.content ?? "", /S4 \(IMPLEMENT\)/);
+		assert.equal(h.messages[1]?.options?.triggerTurn, true);
 		assert.equal(badge(state), "S4 (IMPLEMENT · NO ITERATION)");
 	});
 
@@ -667,9 +712,9 @@ describe("walking the workflow", () => {
 			selectAnswers: ["Work on the workflow"],
 		});
 		(state.entries as unknown[]).push({ type: "custom", customType: "workflow-state", data: { state: "S6" } });
-		await h.command("", selectorCtx); // S6 → S7 → selector → the workflow scope, S1
+		await h.command("", selectorCtx); // S6 → S7 → selector → the workflow scope, still IDLE
 		await new Promise((resolve) => setTimeout(resolve, 10));
-		assert.equal(badge(state), "S1 (ALIGN · WORKFLOW)");
+		assert.equal(badge(state), "IDLE (WORKFLOW)", "the selector switches; it does not start a turn");
 	});
 });
 
@@ -682,15 +727,30 @@ describe("chat", () => {
 		assert.equal(result, undefined, "message passes through");
 	});
 
-	test("a message in S2 takes the work back and keeps the iteration open", async () => {
+	test("a message in S2 stays in S2 and aborts no turn", async () => {
 		const { h, ctx, state, recordPath } = setup();
 		await h.sessionStart(ctx);
 		await h.command("", ctx);
 		await h.command("", ctx); // S2
+		state.idle = false;
+		const aborts = state.aborts;
 		await h.input("why did you word it like that?", ctx);
-		assert.equal(stateOf(state), "S1");
-		assert.equal(takeIterationRecord(recordPath, "other", "/x", "S2", 1).ok, false, "the iteration is paused, not over");
-		assert.equal(readIterationRecord(recordPath)?.state, "S1");
+		assert.equal(stateOf(state), "S2", "chat does not take the work back");
+		assert.equal(state.aborts, aborts, "a message aborts nothing");
+		assert.equal(readIterationRecord(recordPath)?.state, "S2", "the iteration keeps running");
+	});
+
+	test("a message in S3 and S4 is conversation too", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx); // S3
+		await h.input("how is the plan going?", ctx);
+		assert.equal(stateOf(state), "S3");
+		await h.advance(ctx); // S4
+		await h.input("and now?", ctx);
+		assert.equal(stateOf(state), "S4");
 	});
 
 	test("S7 swallows typed text", async () => {
@@ -704,6 +764,193 @@ describe("chat", () => {
 		});
 		const result = await h.input("hello", ctx);
 		assert.equal(result?.action, "handled");
+	});
+});
+
+describe("the proceed key", () => {
+	test("both keys are registered, with one description and one handler", () => {
+		const { h } = setup();
+		const keys = [...h.shortcuts.keys()].sort();
+		assert.deepEqual(keys, ["ctrl+alt+p", "super+p"]);
+		const [first, second] = keys.map((key) => h.shortcuts.get(key));
+		assert.ok(first?.description, "a description, so /hotkeys can list it");
+		assert.equal(first.description, second?.description, "the same words for both");
+		assert.equal(first.handler, second?.handler, "the same handler for both");
+	});
+
+	test("the editor text travels with the move and is the agent's last input", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // IDLE → S1
+		state.editorText = "  my intent is X\n";
+		await h.shortcut("super+p", ctx);
+
+		assert.equal(stateOf(state), "S2");
+		assert.equal(h.userMessages.length, 1, "exactly one message from the human");
+		assert.equal(h.userMessages[0]?.content, "  my intent is X\n", "their own words, unchanged");
+		assert.match(h.messages.at(-1)?.content ?? "", /S2 \(SPEC\)/);
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false, "the workflow's line starts nothing");
+		assert.deepEqual(h.sent.slice(-2), ["custom:false", "user"], "the line first, the human's message last");
+		assert.equal(state.editorText, "", "handed over, so the editor is empty");
+	});
+
+	test("an empty editor is plain /proceed", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		state.editorText = "   \n\t";
+		await h.shortcut("super+p", ctx);
+
+		assert.equal(stateOf(state), "S2");
+		assert.equal(h.userMessages.length, 0, "nothing to say");
+		assert.equal(state.editorText, "   \n\t", "and nothing taken from the editor");
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, true, "the handover line starts the turn, as always");
+	});
+
+	test("typing /proceed does not consume the editor", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		state.editorText = "an unfinished thought";
+		await h.command("", ctx); // typed, not the key
+
+		assert.equal(stateOf(state), "S2");
+		assert.equal(h.userMessages.length, 0, "the command speaks for itself");
+		assert.equal(state.editorText, "an unfinished thought", "the editor stays the human's");
+	});
+
+	test("a state with no forward step keeps the text where it is", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		for (let step = 0; step < 3; step += 1) await h.command("", ctx); // S3
+		state.editorText = "keep me";
+		await h.shortcut("ctrl+alt+p", ctx);
+
+		assert.equal(stateOf(state), "S3");
+		assert.match(state.notes.at(-1)?.message ?? "", /no forward step/);
+		assert.equal(h.userMessages.length, 0);
+		assert.equal(state.editorText, "keep me");
+	});
+
+	test("S6 → S7 keeps the text: S7 owns its input", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.command("", ctx);
+		await h.advance(ctx); // S4
+		await h.advance(ctx); // S6
+		state.editorText = "a note for the selector";
+		await h.shortcut("super+p", ctx);
+
+		assert.equal(stateOf(state), "S7");
+		assert.equal(h.userMessages.length, 0, "S7 swallows chat, so nothing is said on its behalf");
+		assert.equal(state.editorText, "a note for the selector");
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false, "the notice starts nothing");
+	});
+
+	test("mid-turn it refuses and sends nothing", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		state.editorText = "not yet";
+		state.idle = false;
+		await h.shortcut("super+p", ctx);
+
+		assert.equal(stateOf(state), "S1");
+		assert.match(state.notes.at(-1)?.message ?? "", /mid-turn/);
+		assert.equal(h.userMessages.length, 0);
+		assert.equal(state.editorText, "not yet");
+	});
+
+	test("IDLE → S1: the notice stays a notice, the human's message starts the turn", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		state.editorText = "let us fix the badge";
+		await h.shortcut("ctrl+alt+p", ctx);
+
+		assert.equal(stateOf(state), "S1");
+		assert.equal(h.userMessages.length, 1);
+		assert.equal(h.userMessages[0]?.content, "let us fix the badge");
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false, "the notice is not the go");
+		assert.deepEqual(h.sent.slice(-2), ["custom:false", "user"]);
+	});
+
+	test("text that looks like a command is delivered as text", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("", ctx); // S1
+		state.editorText = "/proceed q";
+		await h.shortcut("super+p", ctx);
+
+		assert.equal(stateOf(state), "S2", "one advance, not two");
+		assert.equal(h.userMessages.length, 1);
+		assert.equal(h.userMessages[0]?.content, "/proceed q", "verbatim");
+	});
+});
+
+describe("state change notices", () => {
+	test("/proceed n writes a notice and starts no turn", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		for (const _ of [0, 1, 2]) await h.command("", ctx); // S3
+		const before = h.messages.length;
+		await h.command("n", ctx);
+		assert.equal(stateOf(state), "S1");
+		assert.equal(h.messages.length, before + 1);
+		assert.match(h.messages.at(-1)?.content ?? "", /S1 \(ALIGN\)/);
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false);
+	});
+
+	test("S6 → S7 is a notice, and the way back to IDLE writes nothing", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		for (const _ of [0, 1, 2]) await h.command("", ctx); // S3
+		await h.advance(ctx);
+		await h.advance(ctx); // S6
+
+		const selectorCtx = h.ctxFor({
+			sessionId: "session-a",
+			sessionDir: (ctx as any).sessionManager.getSessionDir(),
+			sessionFile: "f",
+			state,
+			selectAnswers: ["Back to idle"],
+		});
+		const before = h.messages.length;
+		await h.command("", selectorCtx); // S6 → S7 → the selector → IDLE
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.equal(stateOf(state), "IDLE");
+		assert.equal(h.messages.length, before + 1, "one line for S7, none for IDLE");
+		assert.match(h.messages.at(-1)?.content ?? "", /S7 \(NOTES\)/);
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false);
+	});
+
+	test("/proceed q from S6 writes a notice and starts no turn", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		for (const _ of [0, 1, 2]) await h.command("", ctx); // S3
+		await h.advance(ctx);
+		await h.advance(ctx); // S6
+		const before = h.messages.length;
+		await h.command("q", ctx); // S6 → S5, the bug found while testing
+		assert.equal(stateOf(state), "S5");
+		assert.equal(h.messages.length, before + 1);
+		assert.match(h.messages.at(-1)?.content ?? "", /S5 \(QUICK\)/);
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false);
+	});
+
+	test("a switch into a conversation state is a notice, not a turn", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		await h.command("q", ctx); // project S5
+		const before = h.messages.length;
+		await h.workflow("improve", ctx); // workflow IDLE: nothing written at all
+		assert.equal(h.messages.length, before, "an idle workflow scope writes no line");
+		await h.workflow("project", ctx); // back into project S5
+		assert.equal(stateOf(state), "S5");
+		assert.equal(h.messages.length, before + 1);
+		assert.match(h.messages.at(-1)?.content ?? "", /Switched to the project scope, still in S5/);
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false);
 	});
 });
 
@@ -989,6 +1236,15 @@ describe("the tool baseline", () => {
 });
 
 describe("gated shell", () => {
+	test("the description discourages the shell and asks last", () => {
+		const { h } = setup();
+		const description = h.toolDescription(GATED_SHELL_TOOL);
+		assert.ok(description, "bash_approved is registered");
+		assert.match(description, /read, grep, find or ls/);
+		assert.match(description, /then ask/);
+		assert.doesNotMatch(description, /later state/, "the deferral rule belongs to the prompt");
+	});
+
 	test("denial returns a normal tool result and runs nothing", async () => {
 		const { h, ctx, state } = setup();
 		await h.sessionStart(ctx);
@@ -1273,8 +1529,12 @@ describe("/workflow", () => {
 				});
 			}
 			const before = readIterationRecord(recordPath);
+			const sent = h.messages.length;
 			await h.workflow("improve", ctx);
-			assert.equal(badge(state), "S1 (ALIGN · WORKFLOW)", `from ${setupState}`);
+			// The workflow scope is `IDLE` in every one of these: the switch leaves it there
+			// and writes nothing, whatever the project scope was doing.
+			assert.equal(badge(state), "IDLE (WORKFLOW)", `from ${setupState}`);
+			assert.equal(h.messages.length, sent, `no turn from ${setupState}`);
 			assert.equal(readIterationRecord(workflowRecordPath), null, `no workflow iteration from ${setupState}`);
 			const after = readIterationRecord(recordPath);
 			assert.equal(after?.iterationId ?? null, before?.iterationId ?? null, `iteration from ${setupState}`);
@@ -1292,37 +1552,58 @@ describe("/workflow", () => {
 		await h.sessionStart(ctx);
 		assert.equal(badge(state), "IDLE");
 
-		// Improving is the intent to work, so an `IDLE` workflow scope begins aligning.
+		// Improving takes you to the workflow scope and leaves it `IDLE`: the human speaks
+		// next, so nothing is handed to the agent and nothing is written.
 		await h.workflow("improve", ctx);
-		assert.equal(badge(state), "S1 (ALIGN · WORKFLOW)");
-		const turns = h.messages.length;
+		assert.equal(badge(state), "IDLE (WORKFLOW)");
+		assert.equal(h.messages.length, 0, "an idle workflow scope writes nothing");
+		assert.match(state.notes.at(-1)?.message ?? "", /Switched from the project scope to the workflow scope: IDLE \(WORKFLOW\)/);
 
-		// Returning is not: `IDLE` stays `IDLE`, and nothing is handed to the agent.
+		// Returning is not different: `IDLE` stays `IDLE`, and nothing is handed over.
 		await h.workflow("project", ctx);
 		assert.equal(stateOf(state), "IDLE", "the return left the project scope idle");
 		assert.equal(badge(state), "IDLE", "and the badge says so");
-		assert.equal(h.messages.length, turns, "a return sends no turn");
+		assert.equal(h.messages.length, 0, "a return sends no line");
 	});
 
-	test("improve aborts a running turn, waits for it, then notifies", async () => {
+	test("improve aborts a running turn and starts none", async () => {
 		const { h, ctx, state } = setup();
 		await h.sessionStart(ctx);
 		state.idle = false;
 		await h.workflow("improve", ctx);
 		assert.equal(state.aborts, 1);
-		assert.equal(badge(state), "S1 (ALIGN · WORKFLOW)");
-		assert.equal(state.idleWaits, 1, "the aborted turn must settle first");
-		assert.equal(h.messages.length, 1);
-		assert.match(h.messages[0]?.content ?? "", /Switched to the workflow scope and started S1/);
+		assert.equal(badge(state), "IDLE (WORKFLOW)");
+		assert.equal(h.messages.length, 0, "nothing is written, so nothing has to settle first");
+		assert.equal(state.idleWaits, 0);
+		assert.match(state.notes.at(-1)?.message ?? "", /IDLE \(WORKFLOW\)/);
+	});
+
+	test("improve into a paused state writes one line and starts no turn", async () => {
+		const { h, ctx, state } = setup();
+		await h.sessionStart(ctx);
+		for (const _ of [0, 1, 2]) await h.command("", ctx); // project S3
+		await h.workflow("improve", ctx); // workflow IDLE
+		await h.command("", ctx); // workflow S1
+		await h.command("", ctx); // workflow S2, an iteration
+		await h.command("", ctx); // workflow S3
+		await h.workflow("project", ctx);
+
+		const before = h.messages.length;
+		await h.workflow("improve", ctx);
+		assert.equal(badge(state), "S3 (PLAN · WORKFLOW)", "the paused state is resumed, not started over");
+		assert.equal(h.messages.length, before + 1, "one line, no turn");
+		assert.match(h.messages.at(-1)?.content ?? "", /Switched to the workflow scope, still in S3 \(PLAN · WORKFLOW\)/);
+		assert.match(h.messages.at(-1)?.content ?? "", /on disk is unchanged/);
+		assert.equal(h.messages.at(-1)?.options?.triggerTurn, false);
 	});
 
 	test("improve in the workflow scope is a noop with a warning", async () => {
 		const { h, ctx, state } = setup();
 		await h.sessionStart(ctx);
 		await h.workflow("improve", ctx);
-		assert.equal(h.messages.length, 1);
+		assert.equal(h.messages.length, 0);
 		await h.workflow("improve", ctx);
-		assert.equal(h.messages.length, 1, "no second turn");
+		assert.equal(h.messages.length, 0, "no second line, no turn");
 		assert.match(state.notes.at(-1)?.message ?? "", /Already in the workflow scope/);
 	});
 
@@ -1904,7 +2185,8 @@ describe("the two scopes", () => {
 		await h.command("", ctx); // project S1
 		await h.command("", ctx); // project S2, iteration 1
 
-		await h.workflow("improve", ctx); // workflow S1
+		await h.workflow("improve", ctx); // workflow IDLE
+		await h.command("", ctx); // workflow S1
 		await h.command("", ctx); // workflow S2, iteration 1 of its own
 
 		assert.equal(readIterationRecord(recordPath)?.iterationId, 1);
@@ -1933,7 +2215,8 @@ describe("the two scopes", () => {
 			"the project scope may not edit the plugin",
 		);
 
-		await h.workflow("improve", ctx); // workflow S1
+		await h.workflow("improve", ctx); // workflow IDLE, free of the project's S4
+		await h.command("", ctx); // workflow S1
 		await h.command("", ctx); // workflow S2
 		assert.equal(await h.toolCall("edit", { path: "workflow/specs/s.md" }, ctx), undefined);
 		assert.equal((await h.toolCall("edit", { path: "specs/s.md" }, ctx))?.block, true);
@@ -1962,7 +2245,8 @@ describe("the two scopes", () => {
 		await second.h.command("", second.ctx); // B is blocked in project S1
 		assert.equal(badge(second.state), "S1 (ALIGN)");
 
-		await second.h.workflow("improve", second.ctx); // workflow S1: free
+		await second.h.workflow("improve", second.ctx); // workflow IDLE: free
+		await second.h.command("", second.ctx); // workflow S1
 		await second.h.command("", second.ctx); // workflow S2: starts its own iteration
 		assert.equal(
 			readIterationRecord(second.workflowRecordPath)?.sessionId,
@@ -1974,8 +2258,8 @@ describe("the two scopes", () => {
 	test("a focus mark brings the session back into the scope it was asked for", async () => {
 		const a = setup("session-a");
 		await a.h.sessionStart(a.ctx);
-		await a.h.workflow("improve", a.ctx); // in the workflow scope
-		assert.equal(badge(a.state), "S1 (ALIGN · WORKFLOW)");
+		await a.h.workflow("improve", a.ctx); // in the workflow scope, still idle
+		assert.equal(badge(a.state), "IDLE (WORKFLOW)");
 
 		markFocus(a.recordPath, "session-a");
 		a.state.notes.length = 0;
@@ -1988,7 +2272,8 @@ describe("the two scopes", () => {
 		const a = setup("session-a");
 		await a.h.sessionStart(a.ctx);
 		await a.h.command("", a.ctx); // project S1
-		await a.h.workflow("improve", a.ctx); // workflow S1
+		await a.h.workflow("improve", a.ctx); // workflow IDLE
+		await a.h.command("", a.ctx); // workflow S1
 		await a.h.sessionStart(a.ctx); // restart
 
 		assert.equal(badge(a.state), "S1 (ALIGN · WORKFLOW)", "still in the workflow scope");
@@ -2006,6 +2291,7 @@ describe("the two scopes", () => {
 		const { h, ctx, sessionDir } = setup();
 		await h.sessionStart(ctx);
 		await h.workflow("improve", ctx);
+		await h.command("", ctx); // workflow S1
 		await h.context([{ role: "system", content: "prompt" }], ctx);
 
 		const lines = readFileSync(tracePathFor(sessionDir), "utf8").trim().split("\n");

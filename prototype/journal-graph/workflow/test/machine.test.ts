@@ -15,10 +15,11 @@ import {
 	labelColor,
 	parseCommandArg,
 	policy,
+	noticeFor,
 	resolve,
 	resolveAdvance,
 	statePrompt,
-	switchHandover,
+	switchLine,
 	validCommands,
 	type CommandArg,
 	type State,
@@ -108,11 +109,12 @@ describe("command table", () => {
 });
 
 describe("chat effect", () => {
-	test("IDLE starts, S2–S4 take over, S7 swallows", () => {
+	test("IDLE starts, S7 swallows, everything else is conversation", () => {
 		assert.equal(chatEffect("IDLE"), "start");
-		for (const state of ["S2", "S3", "S4"] as const) assert.equal(chatEffect(state), "takeover", state);
+		for (const state of ["S1", "S2", "S3", "S4", "S5", "S6", "S8"] as const) {
+			assert.equal(chatEffect(state), "chat", state);
+		}
 		assert.equal(chatEffect("S7"), "swallow");
-		for (const state of ["S1", "S5", "S6", "S8"] as const) assert.equal(chatEffect(state), "chat", state);
 	});
 });
 
@@ -123,6 +125,31 @@ describe("handover", () => {
 		assert.ok(handoverFor("S5", "S4"));
 		// Nothing hands over into S8 any more: repair mode is entered, never moved to.
 		for (const from of STATES) assert.equal(handoverFor(from, "S8"), null, `into S8 from ${from}`);
+	});
+
+	test("every other command-driven change is a notice, except into IDLE", () => {
+		const opts = { scope: "project", quickPass: false } as const;
+		for (const from of STATES) {
+			for (const arg of ARGS) {
+				const outcome = resolve(from, arg);
+				if (outcome.kind !== "move" && outcome.kind !== "start-iteration" && outcome.kind !== "abort") continue;
+				const to = outcome.to;
+				const moved = from !== to;
+				const turn = handoverFor(from, to) !== null;
+				const notice = noticeFor(from, to, opts);
+				const silent = !moved || to === "IDLE" || to === "S8";
+				const where = `${from} --${arg || "/proceed"}--> ${to}`;
+				assert.equal(turn && notice !== null, false, `not both: ${where}`);
+				assert.equal(notice === null, turn || silent, where);
+			}
+		}
+	});
+
+	test("a notice names the destination through the badge label", () => {
+		const notice = noticeFor("IDLE", "S5", { scope: "workflow", quickPass: false }) ?? "";
+		assert.match(notice, /Workflow moved to S5 \(QUICK · WORKFLOW\)\./);
+		assert.match(notice, /describes the fix/);
+		assert.equal(noticeFor("S1", "S1", { scope: "project", quickPass: false }), null, "no move, no line");
 	});
 
 	test("agent-owned and human-owned moves do not", () => {
@@ -322,11 +349,15 @@ describe("prompt", () => {
 		assert.equal(statePrompt("S3", ctx).match(/Workflow state: S3/g)?.length, 1);
 	});
 
-	test("S1 asks for the readiness report, S2–S4 warn about the takeover", () => {
+	test("S1 asks for the readiness report, S2–S4 say a message moves nothing", () => {
 		assert.match(statePrompt("S1", ctx), /say so and stop/);
 		for (const state of ["S2", "S3", "S4"] as const) {
-			assert.match(statePrompt(state, ctx), /returns to S1/, state);
+			const prompt = statePrompt(state, ctx);
+			assert.doesNotMatch(prompt, /returns to S1/, state);
+			assert.match(prompt, /does not move the state/, state);
 		}
+		assert.match(statePrompt("S2", ctx), /edit in place/);
+		assert.match(statePrompt("S3", ctx), /your judgement/);
 	});
 
 	test("S3 and S4 name the call, including the backward edge", () => {
@@ -342,6 +373,26 @@ describe("prompt", () => {
 		for (const state of STATES) {
 			assert.match(statePrompt(state, ctx), /\/workflow improve/, state);
 		}
+	});
+
+	test("the gated states discourage the shell, the free ones do not", () => {
+		const rules = [/last resort/, /Ask at the end/, /later state/];
+		for (const state of ["IDLE", "S1", "S2", "S3", "S5", "S6", "S7"] as const) {
+			const prompt = statePrompt(state, ctx);
+			for (const rule of rules) assert.match(prompt, rule, state);
+		}
+		for (const state of ["S4", "S8"] as const) {
+			const prompt = statePrompt(state, ctx);
+			for (const rule of rules) assert.doesNotMatch(prompt, rule, state);
+			assert.match(prompt, /- Shell: available\./, state);
+		}
+		for (const rule of rules) {
+			assert.equal(statePrompt("S2", ctx).match(new RegExp(rule.source, "g"))?.length, 1, rule.source);
+		}
+	});
+
+	test("S3 plans the commands instead of running them", () => {
+		assert.match(statePrompt("S3", ctx), /may name the bash commands the work needs/);
 	});
 
 	test("blocked and repair variants are explicit", () => {
@@ -365,15 +416,35 @@ describe("prompt", () => {
 });
 
 describe("scope switching", () => {
-	test("an agent-owned state gets a turn back; the others do not need one", () => {
+	test("a switch writes one line for S1–S7 and nothing for IDLE", () => {
+		for (const state of ["S1", "S2", "S3", "S4", "S5", "S6", "S7"] as const) {
+			assert.ok(switchLine("workflow", state, false), state);
+		}
+		for (const state of ["IDLE", "S8"] as const) {
+			assert.equal(switchLine("workflow", state, false), null, state);
+		}
+	});
+
+	test("the line names the scope and the state, and claims no start", () => {
 		for (const state of ["S1", "S2", "S3", "S4"] as const) {
-			assert.ok(switchHandover("workflow", state), state);
+			const line = switchLine("workflow", state, false) ?? "";
+			assert.match(line, /Switched to the workflow scope, still in S\d/, state);
+			assert.doesNotMatch(line, /started/, state);
 		}
-		for (const state of ["IDLE", "S5", "S6", "S7", "S8"] as const) {
-			assert.equal(switchHandover("workflow", state), null, state);
+		assert.match(switchLine("project", "S1", false) ?? "", /Switched to the project scope/, "the scope is a parameter");
+		assert.match(switchLine("workflow", "S1", false) ?? "", /next message is the go/);
+		for (const state of ["S2", "S3", "S4"] as const) {
+			assert.match(switchLine("workflow", state, false) ?? "", /on disk is unchanged/, state);
 		}
-		assert.match(switchHandover("workflow", "S3") ?? "", /workflow scope/);
-		assert.match(switchHandover("project", "S1") ?? "", /project scope/);
+	});
+
+	test("S5–S7 keep the state's own notice sentence", () => {
+		const sentences = { S5: /human describes the fix/, S6: /tests the result by hand/, S7: /selector owns the input/ };
+		for (const [state, sentence] of Object.entries(sentences) as [keyof typeof sentences, RegExp][]) {
+			const line = switchLine("workflow", state, false) ?? "";
+			assert.match(line, /Switched to the workflow scope, still in/, state);
+			assert.match(line, sentence, state);
+		}
 	});
 });
 
