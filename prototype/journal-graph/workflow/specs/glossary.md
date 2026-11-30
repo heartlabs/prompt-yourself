@@ -12,7 +12,7 @@ load-bearing term is added here in the same edit that introduces it.
 - **blocked session** — A session that stays in `S1` because another session owns that scope's
   open iteration.
 - **gate** — A decision point between two states, named `G0`–`G8`, that is not itself a state.
-- **handover** — The one line a command-driven state change writes into the transcript, naming
+- **handover** — The one line a slash-command-driven state change writes into the transcript, naming
   the new state and what to do there.
 - **iteration** — One pass through `S2`–`S6` of one scope, numbered from 1 in that scope, and
   held by one session.
@@ -20,13 +20,12 @@ load-bearing term is added here in the same edit that introduces it.
   scope.
 - **iteration record** — The per-scope file outside the repository that names the open
   iteration's id, session, state and start.
-- **notice** — A line written into the transcript when a command changes state and no turn
+- **notice** — A line written into the transcript when a slash command changes state and no turn
   starts.
 - **pass** — One run of work through the machine, from the state it starts in to the state it
   ends in.
 - **plan** — `PLAN.md`, holding the technical steps of the open iteration and nothing else.
-- **quick pass** — A pass with no iteration record, allowed only for a change that leaves the
-  spec alone.
+- **quick pass** — A pass with no iteration record.
 - **repair mode** — The memory-only mode that locks a session to `S8` while the plugin cannot
   explain what it sees.
 - **scope** — A name plus a root directory, and the unit that owns one iteration, one plan and
@@ -36,6 +35,9 @@ load-bearing term is added here in the same edit that introduces it.
 - **scope switch** — The move of one session to the other scope, which starts no turn.
 - **session record** — The per-session file holding one state per scope and the scope that is
   current.
+- **shell command** — A command the agent runs in the shell.
+- **slash command** — Text the human types that begins with `/`, handled by the plugin and never
+  reaching the model.
 - **spec** — A `.md` file directly inside the scope's `specs/` folder, stating what the human
   expects to be true.
 - **spec set** — The specs of one project, taken together, with one file owning each kind of fact.

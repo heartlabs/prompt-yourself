@@ -15,6 +15,7 @@ itself.
   and the human answered "OK".
 - Anything a spec does not state is not a requirement, and the agent MAY change it at will. The
   agent MUST report, in the same turn, a change that alters behaviour.
+- A spec MUST NOT contain historical information that is not relevant to the current state. Once a requirement becomes irrelevant it is removed without a trace.
 
 The spec is the contract the agent works against, and the place the human returns to when they
 need to know what was decided. Both purposes rest on one property: the spec is complete about
