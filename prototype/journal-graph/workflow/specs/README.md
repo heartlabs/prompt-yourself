@@ -15,8 +15,6 @@ The table names the files to start with, not every file in the folder.
 
 ## Where each fact lives
 
-Every kind of fact has exactly one owning file. A fact in two files is a defect.
-
 | file | owns |
 | --- | --- |
 | `spec.md` | How to write a spec: keywords, style, checks. |
@@ -31,5 +29,7 @@ Every kind of fact has exactly one owning file. A fact in two files is a defect.
 ## Reachability
 
 Every file in `specs/` is reachable from this file by following relative links, however many
-hops. A link from `workflow.md` counts as much as one from the table above. A link target that
-does not exist is a defect.
+hops. A link from `workflow.md` counts as much as a link from the table above, so this folder can
+be entered wherever the question is.
+
+The rule that keeps it so is [`spec.md`](./spec.md) rule 23.

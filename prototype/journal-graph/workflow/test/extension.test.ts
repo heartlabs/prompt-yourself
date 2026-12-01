@@ -657,6 +657,32 @@ describe("walking the workflow", () => {
 		assert.equal(readIterationRecord(quick.recordPath)?.sessionId, "session-a");
 	});
 
+	test("a quick pass from S1 keeps the iteration it arrived with", async () => {
+		const h = setup("session-a");
+		await h.h.sessionStart(h.ctx);
+		await h.h.command("", h.ctx); // S1
+		await h.h.command("", h.ctx); // S2, iteration 1
+		await h.h.command("", h.ctx); // S3
+		await h.h.advance(h.ctx, { state: "S1" }); // G4, the iteration stays open
+		assert.equal(stateOf(h.state), "S1");
+
+		await h.h.command("q", h.ctx); // S5, keeping the open iteration
+		assert.equal(stateOf(h.state), "S5");
+		assert.equal(readIterationRecord(h.recordPath)?.iterationId, 1, "the pass keeps the iteration");
+	});
+
+	test("a quick pass from S1 takes no record when none is open", async () => {
+		const h = setup("session-a");
+		await h.h.sessionStart(h.ctx);
+		await h.h.command("", h.ctx); // IDLE → S1, no iteration opened
+		assert.equal(stateOf(h.state), "S1");
+
+		await h.h.command("q", h.ctx);
+		assert.equal(stateOf(h.state), "S5");
+		assert.equal(badge(h.state), "S5 (QUICK · NO ITERATION)");
+		assert.equal(readIterationRecord(h.recordPath)?.iterationId, undefined);
+	});
+
 	test("a human gate starts a turn, an agent gate does not", async () => {
 		const { h, ctx, state } = setup();
 		await h.sessionStart(ctx);

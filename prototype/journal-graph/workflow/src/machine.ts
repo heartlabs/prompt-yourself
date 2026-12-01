@@ -116,6 +116,7 @@ const STATE_TABLE: Record<State, StateDef> = {
 			handover: "Workflow moved to S2 (SPEC). Write the spec from what was agreed in S1, then stop.",
 		},
 		abort: true,
+		quick: "S5",
 	},
 	S2: {
 		word: "SPEC",
@@ -310,7 +311,7 @@ export function resolve(state: State, arg: CommandArg): Outcome {
 				message:
 					state === "S5"
 						? "Already in a quick pass."
-						: "/proceed q is only valid in IDLE (short circuit) and S6 (bug or cosmetic issue).",
+						: "/proceed q is only valid in IDLE and S1 (short circuit) and S6 (bug or cosmetic issue).",
 			};
 		}
 		case "n": {

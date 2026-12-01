@@ -63,10 +63,11 @@ describe("command table", () => {
 		}
 	});
 
-	test("/proceed q only short-circuits at G0 and G7", () => {
+	test("/proceed q short-circuits at IDLE, S1 and S6", () => {
 		assert.deepEqual(resolve("IDLE", "q"), { kind: "move", to: "S5" });
+		assert.deepEqual(resolve("S1", "q"), { kind: "move", to: "S5" });
 		assert.deepEqual(resolve("S6", "q"), { kind: "move", to: "S5" });
-		for (const state of ["S1", "S2", "S3", "S4", "S5", "S7", "S8"] as const) {
+		for (const state of ["S2", "S3", "S4", "S5", "S7", "S8"] as const) {
 			assert.equal(resolve(state, "q").kind, "error", state);
 		}
 	});
