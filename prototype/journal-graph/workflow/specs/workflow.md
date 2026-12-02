@@ -115,6 +115,8 @@ restatement. Keep asking until the requirement is unambiguous, then say so.
 - The agent SHOULD NOT sketch an implementation or start on the obvious parts.
 - `G1` is the agent's own decision that the requirement is clear. It moves nothing: while the
   requirement is unclear the agent keeps asking.
+- Arriving from `S3` with `workflow_advance` keeps the record: the plan is stuck, so the
+  iteration pauses for the human.
 
 | input | gate | effect |
 |---|---|---|
@@ -157,6 +159,8 @@ Ask rather than invent a decision.
 - The human MAY edit a spec file by hand: the spec is the only artifact that the human and the
   agent both write. The agent SHOULD check for a hand edit at the start of every turn, because a
   missed edit means the agent works from a stale spec.
+- Entering `S2` without already holding an iteration starts one: the plugin allocates the scope's
+  next id and archives the previous iteration's plan in the same step.
 
 | input | gate | effect |
 |---|---|---|
@@ -329,6 +333,7 @@ stays until the next iteration starts.
 #### Rules
 
 - The agent MUST NOT act here: it modifies no file, and it is asked nothing.
+- The iteration is closed and the iteration record is cleared upon entering S7 
 - The selector owns the input while it is open, so chat is unavailable rather than discouraged.
 
 | input | gate | effect |
@@ -376,62 +381,60 @@ for the fix to take effect, and `/workflow disable` is the escape while the plug
 
 ## Coordination
 
+### One iteration at a time, per scope
+
+#### Context
+
 The plugin is loaded for this project only, so every session in the project shares one workflow,
 made of two scopes. **Assumption:** every session is started in the project folder; a session
 started elsewhere is out of scope of this spec.
 
-### One iteration at a time, per scope
+There is no heartbeat and no unlock slash command: the file is the only state. **Assumption:** a
+second pi process on the same folder shares the files and needs no further protocol.
 
-- Each scope has at most one open iteration, with exactly one record naming id, session, state and
-  start.
-- **One record, one iteration**: a session holds a record exactly while it holds an open iteration
-  in that scope. The record always names that iteration and the id of the iteration. Only a
-  session that started the iteration has one. A quick pass never does, and a rework round trip
-  (`S3` → `S1` → `S2`) keeps the record it has.
-- **Starting** an iteration allocates the next id of that scope and archives the previous
-  iteration's plan in the same step. This happens when a session enters `S2` without already
-  holding an iteration, and nowhere else.
-- **Kept** across every move inside `S1`–`S6` and across scope switches. A trip back to `S1` pauses
-  the iteration rather than ending it, and killing the terminal in `S3` and resuming later
-  continues in `S3`.
-- **Cleared** only when the iteration ends (`S7`, `/proceed n`) or another session closes it
-  backstage. Exit, crash, kill, `/workflow disable`, a scope switch and a headless run never clear
-  it. Inertness never touches the file, so a dormant iteration is frozen, not freed.
-- **The record wins over the session's own memory.** Where the record is this session's, the state
-  the record holds is the truth for that scope. Where it is not, the session's remembered state is
-  (see [Repair mode](./operations.md) for the cases where that is a bug).
-- There is no heartbeat and no unlock slash command: the file is the only state. **Assumption:** a
-  second pi process on the same folder shares the files and needs no further protocol.
-- Nothing protects two sessions from editing the same file, in one scope or across the boundary.
-  The record protects the iteration's artifacts, not the working tree: the spec in flight,
-  `PLAN.md`, the archive and the human's hand-test of a planned change.
+Nothing protects two sessions from editing the same file, in one scope or across the boundary. The
+record protects the iteration's artifacts, not the working tree: the spec in flight, `PLAN.md`, the
+archive and the human's hand-test of a planned change.
+
+The record is what keeps two sessions out of each other's way. A scope holds one iteration at a
+time, so it holds one record, one id and one plan. The record is the session's claim on that
+iteration, and only the session that started it has one. A quick pass claims nothing, so it holds
+no record.
 
 ### A blocked session
 
-- A session that wants to start an iteration while another session owns the one in that scope
-  stays in `S1` of that scope. The plugin warns human and agent, and chat and normal `S1` work
-  stay available. `/proceed` is answered with an error naming the holder, the state of the holder
-  and the id. The blocked session has no id of its own and is not part of that iteration. `S1` is
-  the only state a session can be blocked in, and blocking is per scope. The session can still
-  work in the other scope.
+#### Context
+
+A session that wants to start an iteration while another session owns the one in that scope stays in
+`S1` of that scope. `S1` is the only state a session can be blocked in, and blocking is per scope.
+
+The blocked session has no id of its own and is not part of that iteration. Chat and normal `S1` work
+stay available, and so does the other scope.
+
+#### Rules
+
+- The plugin warns human and agent, and answers `/proceed` with an error naming the holder, the
+  state of the holder and the id.
+- The plugin MUST enter repair mode when it detects multiple sessions in the same scope holding an iteration. Example: another session holds an iteration while the current session is in `S2`.
 - When the holder is in `S6`, `/proceed` opens a dialog instead: *Switch to it* or *Close it and
   continue*. One keypress each, and dismissing the dialog changes nothing.
-- *Close it* clears that scope's record, which ends that session's iteration there; the plan is
-  archived unmarked at that scope's next start. The mark closes that session for that scope and
-  lets the blocked session finish its move into `S2`. Reopened, that session's closed scope lands
-  in `IDLE` with a warning that the workflow was closed elsewhere. The old state and artifacts of
-  the scope stay unused, and the other scope of the session keeps running. A turn already in
-  flight gets there too: the plugin reads the mark before its next tool call or model request. The
-  session drops to `IDLE` before it can write under a record it no longer holds.
+- *Close it* clears that scope's record, which ends that session's iteration there. The plan is
+  archived unmarked at that scope's next start.
+- The mark closes that session for that scope, and it lets the blocked session finish its move into
+  `S2`.
+- Reopened, that session's closed scope lands in `IDLE`, with a warning that the workflow was closed
+  elsewhere. The old state and artifacts of the scope stay unused, and the other scope of that
+  session keeps running.
 
-### What the agent sees
+*See also:* [Scopes](./workflow-scopes.md), [Operations](./operations.md).
 
-- The `workflow` section of the system prompt is written once per run, but the state can change
-  inside a run. The agent's own `workflow_advance` is one way. The plugin therefore re-asserts the
-  state before every model request. The plugin drops the previous re-assertion and appends the
-  current one as a mid-conversation system message. Providers that cannot take one rebuild the
-  prompt from the replayed sections. The re-assertion is idempotent: when the model would already
-  read the current section, the request is untouched.
+## What the agent sees
+
+#### Rules
+- The agent MUST know for every model request what is the current state and what that means for them. Therefore a dedicated section is injected into the model context.
+- Where the record is this session's, the state the record holds is the truth for that scope. Where
+  it is not, the session's remembered state is. Killing the terminal in `S3` and resuming later
+  continues in `S3`.
 - The section names the current scope, its root, the artifact paths of the current state, and the
   other scope with its state and iteration.
 - `workflow_state` is a read-only tool, active in every state and in repair mode. It reports state,
@@ -440,61 +443,37 @@ started elsewhere is out of scope of this spec.
   looks inconsistent, this is how the agent finds out what is true, not the badge and not the human.
   While disabled the tool reports only that, the scope and the state it would resume in.
 
-### Running shell commands
+## Shell access
+
+#### Rules
 
 - The shell is free only in `S4` and `S8`. Everywhere else the agent has
   `bash_approved(command, purpose, why_safe)`. The agent names the exact shell command, says what it
   does, and says why it cannot modify anything out of scope. The human approves or denies with one
   keypress.
-- An approved shell command runs through the local shell backend directly, not through the `bash`
-  tool. That tool is inactive exactly where this one is needed. A nested call would be blocked by
-  the plugin's own `tool_call` handler. The shell command's exit code becomes the tool result's
-  error flag, and its output is truncated like any other.
-- The plugin asks on every call. A denial is an ordinary tool result, so the agent carries on
-  without the shell command. Searching is not a shell command. `grep`, `find` and `ls` answer a
-  search where the shell is gated, and a free shell answers the search. The plugin does not switch
-  the trio on beside a free shell.
 - **Asking is a last resort.** The agent SHOULD NOT call `bash_approved` for what `read`, `grep`,
   `find` or `ls` can produce. The tool exists for what is not on disk: an `npm` run, a `curl`
   request, the state of running processes.
 - **Approval ends the work rather than starting it.** The agent does everything that does not
   depend on the output first. Approving then produces an answer instead of starting the real work.
   Afterwards the agent carries on in the same turn.
-- **A shell command that serves a later state waits for that state.** The agent names the shell
-  command, says what the shell command would serve, and stops. The agent MAY record planned shell
-  commands in the plan, with the decisions their outcome would shape (see `S3`).
-- The shell line of every gated state's prompt carries these rules as one statement, never a
-  per-state copy. The tool description repeats the first two. Nothing enforces them (see
-  Enforcement).
+- The agent SHOULD NOT use `bash_approved` to bypass the purpose of the current state. For example trying to edit a spec in `S1`: instead wait until the human advances to `S2`.
 - A read-only tool the human configured stays the human's. The plugin does not take the tool away
-  where the shell is free. `/workflow disable` restores exactly the set the human configured. Only
-  the plugin's own tools — `bash_approved`, `workflow_advance`, `workflow_state` — prove that a
-  set was already governed; an active `grep`, `find` or `ls` proves nothing.
-
-### Recovery and switches
-
-Repair mode, a lost iteration record, headless modes, turning the plugin off and on, running the
-plugin and the manual checks: [`operations.md`](./operations.md).
+  where the shell is free. `/workflow disable` restores exactly the set the human configured.
 
 ## Pi UX
 
-The state is a badge on the editor's bottom border: right-aligned, flush with the terminal edge,
+The state is shown via a badge on the editor's bottom border: right-aligned, flush with the terminal edge,
 just below the input. Every state carries one disambiguating word next to the number. The words:
-`IDLE`, `S1 (ALIGN)`, `S2 (SPEC)`, `S3 (PLAN)`, `S4 (IMPLEMENT)`, `S5 (QUICK)`, `S6 (TEST)`, `S7
-(NOTES)`, `S8 (REPAIR)`. The word is bold and colour-coded: accent in `S1`–`S3` and `S5`, success
+`IDLE`, `S1 (ALIGN)`, `S2 (SPEC)`, `S3 (PLAN)`, `S4 (IMPLEMENT)`, `S5 (QUICK)`, `S6 (TEST)`, 
+`S7(NOTES)`, `S8 (REPAIR)`. The word is bold and colour-coded: accent in `S1`–`S3` and `S5`, success
 in `S4`, warning at `S6`. Repair mode and a block by another session are errors. Being blocked is
 colour only, with no marker character. The badge costs no extra line.
 
 In the three states where an iteration can be live (`S4`–`S6`), a session with no iteration record
-**in the current scope** is in a quick pass, and the badge says so: `S4 (IMPLEMENT · NO
-ITERATION)`. The badge announces the absence in text rather than in another colour. No plan, no
-approved spec, `S4` → `S3` refused. Outside `S4`–`S6` having no iteration is normal and unmarked.
-Scope markers are in the scopes file.
-
-The badge sits on the editor's bottom border rather than in the footer. `setStatus()` always renders
-on a third footer line, and `setFooter()` would replace a footer other plugins also write to. If
-another extension installs its own editor, the last factory wins and the badge disappears;
-`/workflow disable` removes only the plugin's own editor.
+**in the current scope** is in a quick pass, and the badge says so: 
+`S4 (IMPLEMENT · NO ITERATION)`. The badge announces the absence in text rather than in another colour. Outside 
+`S4`–`S6` having no iteration is normal and unmarked. Scope markers are in the scopes file.
 
 ## Slash commands
 
