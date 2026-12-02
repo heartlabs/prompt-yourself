@@ -1,28 +1,38 @@
 # Artifacts
 
-Unless an entry says otherwise, everything below is per scope and lives under that scope's root.
-This file says what an artifact is. The rules that govern an artifact live with the behaviour that
-produces the artifact.
+## About
 
-- **`specs/*.md`** — the scope's specs, not bound to an iteration: no id, no archive, git is the
-  history of the specs folder. `S2` writes a spec, which [`glossary.md`](./glossary.md) describes.
-- **`PLAN.md`** — the plan of the scope's open iteration and nothing else, written from the
-  template at the iteration start. `S3` writes the plan.
-- **`archive/PLAN-<id>.md`** — one file per iteration that wrote a plan, with a [status
-  line](./glossary.md) at the end of the iteration. When a plan moves to the archive:
-  [Coordination](./workflow.md). There is no single clear usecase for the archive. When the agent
-  needs context from a past iteration, the archive is where the agent finds the context.
-- **Spike artifacts** — the temporary spec of a spike iteration and the scratch folder of a spike
-  iteration: [`spike-iterations.md`](./spike-iterations.md).
-- **`workflow/templates/PLAN.md`** — the empty plan an iteration starts from. The template belongs
-  to the plugin definition, not to a scope.
-- **The iteration record file** — `<agent-dir>/workflow/<project-slug>.<scope>.json`, next to the
-  sessions and outside the repository, one per scope. The file is the scope's open
-  [iteration record](./glossary.md); repair mode and what a missing file means are in
-  [`operations.md`](./operations.md).
-- **The session record** — one per session rather than per scope: the one state per scope plus the
-  scope that is current ([session record](./glossary.md)).
+The artifacts of one project: what each one is called, where it lives, how many there are, and how
+long each one lasts. What writes a file, and when, is in the state that writes it.
+
+A scope root holds three entries, and `<scope>` is the concrete scope folder: the project root for
+the project scope, `workflow/` for the workflow scope.
+
+    <scope>/
+      specs/*.md
+      PLAN.md
+      archive/PLAN-<id>.md
+
+## The scope's files
+
+- **`specs/*.md`** — many files, the scope's spec set.
+- **`PLAN.md`** — one file: the plan of the open iteration, lasting one iteration.
+- **`archive/PLAN-<id>.md`** — one file per iteration that wrote a plan, outliving the iteration.
+
+## The plugin's files
+
+- **`workflow/templates/PLAN.md`** — one file: the empty plan an iteration starts from.
+
+## The records
+
+These live outside the repository, under the agent directory.
+
+- **The iteration record** — `<agent-dir>/workflow/<project-slug>.<scope>.json`, one file per
+  scope.
+- **The session record** — one file per session, rather than per scope.
 - **The request trace** — `<agent-dir>/workflow/<project-slug>.requests.jsonl`, one file per
-  project rather than per scope. Every model request appends one line: state, scope, prompt-section
-  hash, the tools the plugin asked for, and whether the plugin patched the request. The trace never
-  reaches the model; [`operations.md`](./operations.md) says what the trace is for.
+  project, rather than per scope.
+
+*See also:* [Workflow](./workflow.md)
+*See also:* [Operations](./operations.md)
+*See also:* [Spike iterations](./spike-iterations.md)

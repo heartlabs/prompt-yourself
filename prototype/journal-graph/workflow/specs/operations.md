@@ -79,12 +79,13 @@ trust the first time.
 
 - **Code changes** need `/reload` or a restart, and the badge appears once the workflow is enabled.
   A reload resumes the state from the session record and the iteration records, so it costs a turn,
-  not an iteration.
+  not an iteration. The session record is one file per session, holding the state of every scope
+  that session owns.
 - **The iteration record files** can be deleted. That clears ownership in that scope without
   touching any session, and forgets the iteration id (see A lost iteration record file). The repair
   notice prints the path, which is the moment the human needs the path.
 - **Request trace**: the trace exists so that a lost provider cache can be attributed afterwards,
-  and the plugin never reads the trace back. Delete the trace whenever the human likes, and
+  and the plugin never reads the trace back. One file per project, one line per model request. Delete the trace whenever the human likes, and
   `node workflow/tools/cache-report.mjs <session-dir>` prints the cache losses it can see.
 - **One host warning is muted**: pi scans ancestor directories for `AGENTS.md`, and macOS denies
   access to `/Users/heartlabs/dev/prompt-yourself/AGENTS.md`. pi logs that warning with

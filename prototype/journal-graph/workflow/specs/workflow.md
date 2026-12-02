@@ -28,8 +28,15 @@ Every load-bearing word is defined in [`glossary.md`](./glossary.md). Convention
 
 - **Owner** — *Human*: the agent waits and only answers when asked. *Agent*: the agent acts and
   moves the machine itself. *Both*: free conversation, the human moves the machine.
-- **Gates** (`G0`–`G8`) are decision points, not states. Each gate is documented as the exit of the
-  state before it, with who MAY pass it.
+- **Gates** (`G0`–`G8`) are decision points, not states. A gate is a row of the transition table of
+  the state before it, and the row says who MAY pass it.
+- **Transitions** are a table, one per state, listing only the inputs that are accepted and what
+  each one does. A session MUST change state only along a row of the table of the state it is in.
+- **Refusals** have no effect: the state stays and nothing on disk changes. A refused input
+  therefore never appears in a transition table. An input that no table lists is not an input for
+  that state: it changes nothing, and no state is inferred from it. Each state lists its refusals
+  below its table, each one naming the input and the reason, and those reasons are where its gates
+  will come from.
 - **Permissions** are principles, not a tool list: they state what MAY change on disk. The mapping
   to enabled and disabled tools is a plugin detail.
 - **Read-only discovery** — pi's read-only tools `grep`, `find` and `ls` are active exactly where
@@ -43,14 +50,13 @@ Every load-bearing word is defined in [`glossary.md`](./glossary.md). Convention
   State changes come from slash commands and from `workflow_advance` only. In `S7` the machine
   swallows a message; in `IDLE` a message starts the next round. Nowhere does the plugin ask
   "question or request?". Where that matters (`S3`, `S4`) the judgement is the agent's.
-- **Transitions** — slash commands and `workflow_advance` move the machine; in `IDLE` any other
-  message does. Each slash command is defined once under [Slash commands](./commands.md). A
-  state's Transitions say only what it does here, where it leads, or that it is refused. A slash
-  command that does not apply is rejected with an error to the human, never silently ignored, and
-  an error never changes the state. An interrupt changes nothing either: state, record and
-  artifacts stay, and the next message is a message like any other. A slash command never reaches
-  the model, so the plugin writes a line into the transcript. That line is how the agent learns
-  that the slash command ran (see [Handover](./commands.md)).
+- **What moves the machine** — slash commands and `workflow_advance` move the machine; in `IDLE`
+  any other message does. Each slash command is defined once in `commands.md`. A state's table says
+  only where an accepted input leads. A slash command that does not apply is rejected with an error
+  to the human, never silently ignored, and an error never changes the state. An interrupt changes
+  nothing either: state, record and artifacts stay, and the next message is a message like any
+  other. A slash command never reaches the model, so the plugin writes a line into the transcript.
+  That line is how the agent learns that the slash command ran.
 - **Busy turn** — the plugin refuses a state-changing slash command while a turn is running. The
   old state built the prompt in flight. The human waits or presses Esc. `/proceed n`, `/workflow
   improve` and `/workflow project` are the exceptions: each aborts the run first. A message is not
@@ -58,63 +64,76 @@ Every load-bearing word is defined in [`glossary.md`](./glossary.md). Convention
 
 ### IDLE
 
-**Purpose** — Park the agent between iterations; the human decides between a full iteration and a
-short circuit.
+#### Context
+
+**Purpose** — Entry point for the state machine only. Park the agent between iterations; the human decides between a full iteration and a
+short circuit. Any input by the human changes to the next state so the agent can not act in this state by definition.
 
 **Owner** — Human.
 
-**May** — wait; answer questions and read the repo if asked.
-
-**Must not** — modify any file, or begin work without being told which way to go.
-
 **Entered from** — `S7` without going to the other scope, or a switch into an idle scope:
-`/workflow project`, and `/workflow improve` too. A switch into `IDLE` leaves the scope `IDLE`.
-Arriving through a switch is a return in both directions. The return writes nothing and starts
-nothing. In the workflow scope the badge reads `IDLE (WORKFLOW)`.
+`/workflow project`, and `/workflow improve` too. Arriving through a switch is a return in both
+directions and writes nothing. In the workflow scope the badge reads `IDLE (WORKFLOW)`.
 
-**Exit** — `G0` (human): full iteration → `S1`, small change → `S5`.
+#### Rules
 
-**Transitions** — `/proceed` → `S1`. `/proceed q` → `S5`. Any other message → `S1`. While idle,
-opening a conversation and starting the next round are the same thing: the first thing the human
-says is the go. `/proceed n` → error, nothing to abandon. `/proceed s` → the holder, or an error if
-nothing is unfinished. `workflow_advance` → not available. No input → stays.
+- The agent MUST NOT modify any file, or begin work before the human chooses the way to go.
+
+| input | gate | effect |
+|---|---|---|
+| `/proceed` | `G0` | moves to `S1` |
+| `/proceed q` | `G0` | moves to `S5` |
+| any other message | `G0` | moves to `S1` |
+| `/proceed s` | — | switches to the session holding the other scope's unfinished work |
+
+**Rejection reasons**
+
+- `/proceed n`: there is nothing to abandon.
+- `/proceed s`: nothing is unfinished in either scope.
+- `workflow_advance`: `IDLE` has no forward step.
 
 ### S1 ALIGNING
 
-**Purpose** — Reach a shared understanding of the intent before anything is written. This prevents
-specifying or building a solution to a misunderstood problem.
+#### Context
 
-**Owner** — Both.
+**Purpose** — Reach a shared understanding of the intent before anything is written, so that no
+solution answers a misunderstood problem.
 
-**May** — ask questions, read the repo, propose options, state its own uncertainty, report status.
+**Owner** — Both. The agent asks and reports; the human moves the machine.
 
-**Must not** — modify any file, including a spec. The agent SHOULD NOT sketch an implementation or
-start on the obvious parts.
-
-**Entered from** — `G0`, `G1` (still unclear), `G2` (human disagrees), `G4` (plan spotted
-something unclear), `G6` (a quick pass was not enough). Also a switch back into a paused `S1`,
-which resumes the scope and waits for the human's first message exactly as `G0` does (see
-[Handover](./commands.md)).
+**Entered from** — `G0`, `G1`, `G2`, `G4` and `G6`, and a switch back into a paused `S1`, which
+resumes the scope and waits for the human's first message.
 
 **Guidelines** — ask, do not guess. Restate the intent and name the assumptions behind the
 restatement. Keep asking until the requirement is unambiguous, then say so.
 
-**Exit** — `G1` (agent): still unclear → stay and ask more, all clear → `G2`. `G2` (human):
-disagrees or corrects → stay, agrees → `S2`.
+#### Rules
 
-**Transitions** — `/proceed` → `S2` (`G2`). The slash command errors while another session owns
-this scope's iteration. The slash command opens the switch/close dialog when the holder is in `S6`
-(see A blocked session). `/proceed n` → abort the iteration this session holds here (plan
-`aborted`, record cleared) and stay in `S1`. With no open iteration the slash command is an error.
-`/proceed q` → `S5`. Any other message
-→ stays, since corrections and new doubts are the normal content of `S1`. `workflow_advance` → not
-available, `G1` is a report. No input → stays.
+- The agent MAY ask questions, read the repo, propose options, state its own uncertainty and report
+  status.
+- The agent MUST NOT modify any file, including a spec.
+- The agent SHOULD NOT sketch an implementation or start on the obvious parts.
+- `G1` is the agent's own decision that the requirement is clear. It moves nothing: while the
+  requirement is unclear the agent keeps asking.
 
-*Why:* The edge is on trial. A quick pass was reachable only after an iteration had started or
-ended, so the choice between one and an iteration is now made before the plan is written rather
-than after.
+| input | gate | effect |
+|---|---|---|
+| `/proceed` | `G2` | moves to `S2` |
+| `/proceed q` | — | moves to `S5` |
+| `/proceed n` | — | aborts the iteration held here, and stays in `S1` |
+| `/proceed s` | — | switches to the session holding the iteration |
+
+**Rejection reasons**
+
+- `/proceed`: another session owns this scope's iteration.
+- `/proceed`: the session holding the iteration is in `S6`, so the switch or close dialog opens
+  instead.
+- `/proceed n`: no open iteration.
+- `workflow_advance`: a `G1` report is not a move.
 
 ### S2 SPEC DRAFTING
+
+#### Context
 
 **Purpose** — The spec holds the human's expectations and requirements and is the source of truth
 for them. The spec is the only part of this prototype that survives the throw-away code. Working
@@ -123,216 +142,237 @@ details can be decided.
 
 **Owner** — Agent.
 
-**May** — modify any `.md` file directly under the current scope's `specs/`; creating one is fine,
-deleting is not. Read anything.
-
-**Must not** — touch any other file. The agent SHOULD NOT put code, a plan or an implementation
-detail in the spec.
-
-**Entered from** — `G2` (human agreed it is clear).
+**Entered from** — `G2`, once the human agrees the requirement is clear.
 
 **Guidelines** — write only what was agreed in `S1`; no new scope, no solution design, no hedging.
 Ask rather than invent a decision.
 
-**Exit** — `G3` (human): approved or edited by hand → `S3`. Rework is not an exit: a spec that still
-needs changes is changed here.
+#### Rules
 
-**Transitions** — `/proceed` → `S3` (`G3`); a hand edit is part of approving the spec, and the slash
-command is still needed. `/proceed n` → `S1`; the plan, which only a rework round trip can have
-left behind, is marked `aborted`. The spec edits stay, with a notice asking the human to note
-what is unimplemented. `/proceed q` → error, no short circuit out of a spec review. Any other
-message → stays, deliberately undifferentiated. A question about the wording and a request to
-change it are answered the same way, by an edit in place. `workflow_advance` → not available, no
-agent edge leaves `S2`. No input → stays.
+- The agent MAY modify any `.md` file directly under the current scope's `specs/`, create one, and
+  read anything.
+- The agent MUST NOT delete a spec file, or touch a file outside `specs/`.
+- The agent SHOULD NOT put code, a plan or an implementation detail in the spec.
+- A message that questions the wording is answered by an edit in place, not by a reply.
+- The human MAY edit a spec file by hand: the spec is the only artifact that the human and the
+  agent both write. The agent SHOULD check for a hand edit at the start of every turn, because a
+  missed edit means the agent works from a stale spec.
+
+| input | gate | effect |
+|---|---|---|
+| `/proceed` | `G3` | moves to `S3` |
+| `/proceed n` | — | moves to `S1`; a plan left behind by a rework round trip is marked `aborted` |
+
+**Rejection reasons**
+
+- `/proceed q`: there is no short circuit out of a spec review.
+- `workflow_advance`: no agent edge leaves `S2`.
 
 ### S3 PLANNING
 
-**Purpose** — Turn the approved spec into unambiguous technical steps. The plan bounds `S4` and
-makes the work auditable afterwards.
+#### Context
+
+**Purpose** — Turn the approved spec into unambiguous technical steps. The plan keeps the agent
+focused on the spec changes and on nothing else, at the quality the spec asks for. The archive
+keeps it as context for a later iteration, if needed. The human does not read or review the plan.
 
 **Owner** — Agent.
 
-**May** — modify the current scope's `PLAN.md` only, which is the template with `# Plan — iteration
-<id>` above it, written when the iteration started. Read anything.
-
-**Must not** — modify code or the spec.
-
-**Entered from** — `G3` (spec approved), `G5` (could not follow the plan). The `G5` edge needs an
+**Entered from** — `G3`, and `G5` when the plan could not be followed. A `G5` edge needs an
 iteration of the session's own, so it never happens in a pass started at `G0`.
 
 **Guidelines** — plan one iteration only, with steps that are concrete and verifiable. Verify the
-plan is unambiguous before leaving `S3`. Do not plan beyond the spec. A plan that needs more than
-the spec allows has found a spec gap. Say so and take the work back with `workflow_advance({
-state: "S1" })`. The plan MAY name the shell commands the work needs, and what each outcome would
-implicate, so `S4` can act without stopping to ask. A shell command deferred from an earlier state
-is named the same way.
+plan is unambiguous before leaving `S3`. Do not plan beyond the spec: a plan that needs more than
+the spec allows has found a spec gap. No frictionless shell is available before `S4`, so naming the
+shell commands deferred to `S4` is good practice. Say what each outcome would implicate.
 
-**Exit** — `G4` (agent, and agent only: the gate slows the agent down and makes the agent think,
-it is not a permission). Something unclear or out of spec → `S1`, handing the human the stuck
-plan. A plan that is unambiguous → `S4`, where the agent implements the plan.
+#### Rules
 
-**Transitions** — `workflow_advance({ state: "S4" })` → `S4` (`G4`). `workflow_advance({ state:
-"S1" })` → `S1`. The plan stays on disk, and the iteration stays open, paused and held. No turn
-starts, because the agent is already in one. The edge says the plan cannot be finished, not that
-it is finished. Any other target → error, only `S1` and `S4` are exits. `/proceed` and `/proceed
-q` → error, the human has no gate here. `/proceed n` → `S1`; the unfinished plan is archived at
-the next iteration. Any other message → stays. Whether a message means the plan has to change is
-the agent's judgement. If the plan cannot be finished as specified, the agent takes the plan back
-with `workflow_advance({ state: "S1" })`. No `workflow_advance` → stays: not finishing the plan is
-not a transition.
+- The agent MAY modify the current scope's `PLAN.md` only: the template with `# Plan — iteration
+  <id>` above it, written when the iteration started. The template belongs to the plugin definition
+  and not to a scope. The agent MAY read anything.
+- The agent MUST NOT modify code or the spec.
+- The plan SHOULD define the quality gates the change must pass. A gate nothing states is a claim
+  nobody checked.
+- `G4` is the agent's gate and no one else's. It slows the agent down and makes the agent think; it
+  is not a permission.
+
+| input | gate | effect |
+|---|---|---|
+| `workflow_advance({ state: "S4" })` | `G4` | moves to `S4`: the plan is unambiguous |
+| `workflow_advance({ state: "S1" })` | `G4` | moves to `S1`, handing the human the stuck plan; the plan stays on disk and the iteration stays open, paused and held |
+| `/proceed n` | — | moves to `S1`; the unfinished plan is archived at the next iteration |
+
+**Rejection reasons**
+
+- `workflow_advance` to any target but `S1` and `S4`: only those two are exits.
+- `/proceed` and `/proceed q`: the human has no gate here.
 
 ### S4 IMPLEMENTING
+
+#### Context
 
 **Purpose** — Do the planned work and prove it passes the agent tests, without expanding scope.
 
 **Owner** — Agent.
 
-**May** — edit any file under the current scope's root, run shell commands and tests.
+**Entered from** — `G4`, once the plan is approved, and `G6` when a quick pass is allowed.
 
-**Must not** — the agent SHOULD NOT change the spec, add what the plan does not contain, skip
-verification or start cleanup nobody asked for.
+**Guidelines** — follow the plan. When done, report what changed, how it was verified, and what was
+not run. Run the tests before leaving `S4`.
 
-**Entered from** — `G4` (plan approved), `G6` (quick pass allowed).
+#### Rules
 
-**Guidelines** — follow the plan. If the agent cannot follow the plan, the agent stops and says so
-instead of improvising, and goes back with `workflow_advance({ state: "S3" })`. The plan is what
-needs fixing. When done, report what changed, how it was verified, and what was not run. In the
-workflow scope the agent edits the plugin that governs the session. Run the tests before leaving
-`S4`, and expect `/reload` to resume the state rather than end it.
+- The agent MAY edit any file under the current scope's root, run shell commands and run tests.
+- The agent SHOULD NOT change the spec, or add or clean up what the plan does not contain.
+- The agent SHOULD pass every quality gate the plan names before advancing to `S6`. A gate left
+  unrun is work reported as done.
+- The agent SHOULD advance to `S3` when the plan cannot be followed or is invalidated by a new
+  finding, because the plan is what needs fixing then.
 
-**Exit** — `G5` (agent): cannot follow the plan → `S3`; work complete and agent tests pass → `S6`.
-The `S3` edge needs an iteration of the session's own.
+| input | gate | effect |
+|---|---|---|
+| `workflow_advance({ state: "S6" })` | `G5` | moves to `S6` |
+| `workflow_advance({ state: "S3" })` | `G5` | moves to `S3` in the same turn and with the same record; the iteration stays open and the plan is revised rather than abandoned |
+| `/proceed n` | — | moves to `S1`, dropping the unfinished work |
 
-**Transitions** — `workflow_advance({ state: "S6" })` → `S6` (`G5`).
-`workflow_advance({ state: "S3" })` → `S3` with the same record and in the same turn. The iteration
-stays open and the plan is revised rather than abandoned. Without an iteration the edge is an
-error, because there is no plan to revise and no approved spec. Any other target → error.
-`/proceed` and `/proceed q` → error. `/proceed n` → `S1`, dropping the unfinished work; without an
-iteration it marks and clears nothing. Any other message → stays; whether it means the plan has to
-change is your judgement. No `workflow_advance` → stays: working, testing and fixing are inside
-this state.
+**Rejection reasons**
+
+- `workflow_advance({ state: "S3" })`: the session holds no iteration, so there is no plan to revise
+  and no approved spec.
+- `workflow_advance` to any other target: only `S3` and `S6` are exits.
+- `/proceed` and `/proceed q`: the human has no gate here.
+- `/proceed n`: the session holds no iteration, so none is marked and nothing is cleared.
 
 ### S5 QUICK PASS
+
+#### Context
 
 **Purpose** — A short circuit for small fixes that do not change the spec: no ceremony for a typo
 or a cosmetic bug. The human still decides what is small.
 
 **Owner** — Both; only the human decides that a short circuit is allowed.
 
-**May** — chat, read the repo. A quick pass starts no iteration, so it blocks nobody and is blocked
-by nobody. `S5` → `S4` → `S6` can run beside another session's iteration, and an iteration can start
-beside a quick pass.
+**Entered from** — `G0` (small change), `S1` (the short circuit taken before a plan exists) or `G7`
+(bug or cosmetic issue). None of them changes ownership: the pass keeps the record it arrived
+with, or arrives without one.
 
-**Must not** — modify any file. A quick pass produces no artifact: no spec, no plan.
-
-**Entered from** — `G0` (small change), `S1` (the short circuit taken before a plan
-exists) or `G7` (bug or cosmetic issue). None of them changes anything about ownership: the
-pass keeps the record it arrived with, or arrives without one. **With a record** — a small fix
-inside the scope's still-open iteration. The record, id and plan are kept (`G7`, and `S1` while
-the iteration is open).
-**Without one** — no record, no id, no plan. The cases are `G0`, `S1` before an iteration is
-opened, and `G7` coming back from `S6` inside a quick pass.
+**With a record** — a small fix inside the scope's still-open iteration. The record, id and plan
+are kept (`G7`, and `S1` while the iteration is open). **Without one** — no record, no id, no plan
+(`G0`, `S1` before an iteration is opened, and `G7` coming back from `S6` inside a quick pass).
 
 **Guidelines** — keep it a conversation. Confirm the change is small and agreed before
 implementation starts. If the change needs a spec or plan change, say so and hand the decision back
 to the human.
 
-**Exit** — `G6` (human): proceed → `S4` with the agreed change standing in for the plan; needs a
-full iteration → `S1`.
+#### Rules
 
-**Transitions** — `/proceed` → `S4` (`G6`), nothing written on the way. `/proceed n` → `S1`
-(`G6`: needs a full iteration). With a record the iteration ends here; without one the pass is
-dropped. `/proceed q` → error, the session is already in a quick pass. Any other message → stays,
-because the fix is described here, so chat cannot be the signal to leave. `workflow_advance` → not
-available. No input → stays.
+- The agent MAY chat and read the repo. A quick pass starts no iteration, so it blocks nobody and
+  is blocked by nobody.
+- The agent MUST NOT modify any file. A quick pass produces no artifact: no spec, no plan.
+
+| input | gate | effect |
+|---|---|---|
+| `/proceed` | `G6` | moves to `S4`, with the agreed change standing in for the plan, and nothing written on the way |
+| `/proceed n` | `G6` | moves to `S1`; with a record the iteration ends here, and without one the pass is dropped |
+
+**Rejection reasons**
+
+- `/proceed q`: the session is already in a quick pass.
+- `workflow_advance`: a quick pass has no plan to advance.
 
 ### S6 MANUAL TEST
 
+#### Context
+
 **Purpose** — Make the human look at the result instead of trusting the agent's tests. This catches
-the case where everything passes and the behaviour is still wrong.
+the case where everything passes and the behaviour is still wrong. Chat stays available, so the human can ask how to test what was built.
 
 **Owner** — Human.
 
-**May** — answer questions, explain the change, point at where to look, read code if asked.
-
-**Must not** — modify files. The agent SHOULD NOT fix things proactively, start new work or argue
-with the verdict.
-
-**Entered from** — `G5` (implementation complete).
+**Entered from** — `G5`, once the implementation is complete.
 
 **Guidelines** — wait. Be reachable and precise when asked, and do nothing until the human decides.
 
-**Exit** — `G7` (human): bug or cosmetic issue → `S5`; works as intended or a bigger change is
-wanted → `S7`.
+#### Rules
 
-**Transitions** — `/proceed` → `S7` (`G7`: it works or a bigger change is wanted). `/proceed q` →
-`S5` (`G7`: bug or cosmetic issue), nothing written. The record, if there is one, comes along and
-the iteration stays open. The pass can still go back to planning with `S4` → `S3`. A quick pass
-that reached `S6` stays a quick pass, and that edge stays refused. `/proceed n` → `S1`, freeing the
-record for whoever waits on it, or dropping a quick pass. Any other message → stays, because chat
-stays available so the human can ask how to test what was built. `workflow_advance` → not available.
-No input → stays.
+- The agent MAY answer questions, explain the change, point at where to look, and read code if
+  asked. 
+- The agent MUST NOT modify files, fix things proactively, or start new work
+- The agent MAY advice how to scope the next iteration
+
+| input | gate | effect |
+|---|---|---|
+| `/proceed` | `G7` | moves to `S7` |
+| `/proceed q` | `G7` | moves to `S5` |
+| `/proceed n` | — | moves to `S1`, freeing the record if any |
+
+**Rejection reasons**
+
+- `workflow_advance`: no agent edge leaves `S6`.
 
 ### S7 FEEDBACK NOTES
+
+#### Context
 
 **Purpose** — Have the human reflect on the iteration — on what was built and on how the workflow
 felt — before moving on. The notes are the human's own; nothing is managed or read by pi.
 
 **Owner** — Human. No chat: the state is a dialog, not a conversation.
 
-**May** — be asked nothing; the agent does not act.
-
-**Must not** — modify files. The agent SHOULD NOT treat this as a chance to sneak in fixes.
-
-**Entered from** — `G7` (it works, or a bigger change is wanted). The iteration, if there is one,
-ends here, and one that wrote a plan gets `> completed <date>` under its heading. The file stays
-until the next iteration starts.
+**Entered from** — `G7`, once the work works or a bigger change is wanted. The iteration, if there
+is one, ends here, and one that wrote a plan gets `> completed <date>` under its heading. The file
+stays until the next iteration starts.
 
 **Guidelines** — stay out of the way; this is a reminder to the human, not a task for the agent.
 
-**Exit** — `G8` (human): work on the workflow → the workflow scope; nothing to improve → `IDLE` of
-this scope.
+#### Rules
 
-**Transitions** — entering prints the reminder and opens a selector with *Work on the workflow* and
-*Back to idle*. *Work on the workflow* is the `/workflow improve` switch. Inside the workflow scope itself the
-choice is a noop with a warning. The selector closes, the session stays in `S7`, and the next input
-reopens it. *Back to idle* leads to this scope's `IDLE`. The selector
-owns the input while it is open, so chat is unavailable rather than discouraged. There is no
-free-text way out, and `/proceed` does not advance the state. Dismissing the selector without
-choosing keeps the session in `S7`. The next typed input is swallowed and reopens the selector, and
-`/proceed` reopens it too. `/proceed q`, `/proceed n` and `workflow_advance` → error.
+- The agent MUST NOT act here: it modifies no file, and it is asked nothing.
+- The selector owns the input while it is open, so chat is unavailable rather than discouraged.
+
+| input | gate | effect |
+|---|---|---|
+| *Work on the workflow* | `G8` | switches to the workflow scope |
+| *Back to idle* | `G8` | moves to this scope's `IDLE` |
+
+**Rejection reasons**
+
+- the selector dismissed without a choice: the session stays, and the next typed input is swallowed
+  and reopens the selector.
+- `/proceed`: it reopens the selector and does not advance the state.
+- `/proceed q`, `/proceed n` and `workflow_advance`: there is no free-text way out.
+- `/workflow improve` while the workflow scope is already current: a noop with a warning.
 
 ### S8 REPAIR
+
+#### Context
 
 **Purpose** — Fix the plugin when the plugin cannot explain what it sees. Not a place to work: the
 failsafe.
 
 **Owner** — Both. A free session: chat and edits alternate freely.
 
-**May** — modify anything inside `workflow/`, run any shell command. Those tools are always there,
-whatever the session's baseline says. Repair mode lends `edit`, `write` and the free shell for as
-long as it lasts, and records nothing. Repair mode can never hand a session a tool that the
-session did not already have.
+**Entered from** — repair mode only, or `/workflow repair` from any state with no condition
+required. A session that resumes with `S8` recorded is put back into repair mode. No state,
+`workflow_advance` or iteration leads here.
 
-**Must not** — touch the project outside `workflow/`. Nothing here follows the normal workflow.
-
-**Entered from** — repair mode only (see [Repair mode](./operations.md)), or `/workflow repair`
-from any state with no condition required. A session that resumes with `S8` recorded is put back
-into repair mode. No state, `workflow_advance` or iteration leads here.
-
-**Iteration record** — none: repair mode writes no record and changes no scope's (see
-[Repair mode](./operations.md)).
+**Iteration record** — none: repair mode writes no record and changes no scope's.
 
 **Guidelines** — find the bug, fix the bug, and say what the agent changed. The human restarts pi
-for the fix to take effect.
+for the fix to take effect, and `/workflow disable` is the escape while the plugin is broken.
 
-**Exit** — none. Restarting pi clears repair mode, and `/workflow disable` is the escape while the
-plugin is broken.
+#### Rules
 
-**Transitions** — the plugin rejects every state-changing slash command and `workflow_advance`
-(see [Slash commands](./commands.md)). `/workflow repair` → stays, with a notice saying so.
-`/workflow disable` still works and is the way out of a broken repair mode. Any other message →
-stays. Nothing else leaves the state.
+- The agent MAY modify anything inside `workflow/`, and run any shell command or use any tool available to pi. The agent MUST NOT permanently add a tool to the session it did not already have: added tools MUST be removed again when leaving S8.
+- The agent SHOULD NOT touch the project outside `workflow/`.
+- No input moves the session out of `S8`: the state has no exit, so it has no transition table. Restarting pi clears repair mode, which is the only other way out.
+
+**Rejection reasons**
+
+- every state-changing slash command and `workflow_advance`: refused.
+- `/workflow repair`: the session stays, with a notice saying so.
+- `/workflow disable`: still works, and it is the way out of a broken repair mode.
 
 ## Coordination
 

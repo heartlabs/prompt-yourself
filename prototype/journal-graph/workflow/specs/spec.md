@@ -56,7 +56,7 @@ normative text needs none.
 ## Rules
 
 Twenty-four rules, numbered so that a review can cite one. Rules 10 and 11 do not apply on a
-`*Why:*` line or inside a `## Context` section.
+`*Why:*` line or inside a `Context` or `About` section.
 
 ### Requirement files
 
@@ -90,10 +90,12 @@ Twenty-four rules, numbered so that a review can cite one. Rules 10 and 11 do no
     load-bearing.
 15. No implementation noun in a rule: no framework name, no function name, no table name.
 16. Bold only for a defined term, a label and `*Why:*`. Present tense only, and no history.
-17. A `## Context` section holds why the thing exists, and no requirement. A keyword, an artifact
-    path and a transition arrow do not appear inside one.
-18. A requirement file holds requirements, `## Context` sections, `*Why:*` lines and pointer
-    lines. A pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
+17. A section headed `Context` holds why the thing exists, and no requirement. A section headed
+    `About` holds how to read the file. A keyword, an artifact path and a transition arrow do not
+    appear inside either.
+18. A requirement file holds requirements, `Context`, `About` and `Rules` sections, `*Why:*`
+    lines and pointer lines. A section headed `Rules` holds the requirements of the heading above
+    it, one to a line. A pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
     where `Title` is the title of the linked file. It states no rule. No link appears in a
     requirement file outside a pointer line.
 
@@ -105,14 +107,18 @@ Twenty-four rules, numbered so that a review can cite one. Rules 10 and 11 do no
 
 ### Reference files
 
-22. A reference file holds reference entries and orientation, and no requirement and no context.
+22. A reference file holds reference entries and one `About` section, and no requirement and no
+    `Context` section.
 
 ### Every spec file, requirement or reference
 
 23. Every file of a spec set is reachable from the set's index by relative links. A link to a
     file that does not exist is a defect.
-24. Two files of a spec set are reference files: the index, `README.md`, and the lexicon,
-    `glossary.md`. Every other spec file is a requirement file.
+24. A spec set has three reference files and no more. The index is what a reader reads first: it
+    says what the set is for and where each part begins. The lexicon defines the terms. The
+    inventory says what the project's artifacts are, where each one lives, how many there are, and
+    how long each one lasts. A spec file carries no iteration id and no archive. Every other spec
+    file is a requirement file.
 
 ## Conflicting rules
 
@@ -131,15 +137,16 @@ A spec is ready to hand over only when it passes all of the below:
 - rule 8 — a sentence over 25 words.
 - rule 12 — a rule stated in two places.
 - rule 13 — an event without a stated outcome.
-- rule 17 — a keyword, an artifact path or a transition inside a `## Context` section.
-- rule 17 — a paragraph outside a `## Context` section with no actor and no obligation.
+- rule 17 — a keyword, an artifact path or a transition inside a `Context` or `About` section.
+- rule 17 — a requirement inside an `About` section: that section says how to read the file.
+- rule 17 — a paragraph outside a `Context` section with no actor and no obligation.
 - rule 23 — a dead link, or a file the index cannot reach.
-- rule 24 — reference material in any file other than the index or the lexicon.
+- rule 24 — reference material in any file other than one of the three reference files.
 - rule 18 — a link outside a pointer line in a requirement file.
 - rule 18 — a pointer line that is not exactly `*See also:* [Title](./file.md)`, or a pointer whose
   label is not the linked file's title.
-- rule 22 — a keyword or a `## Context` section in a reference file. Rule 17 checks the same ground
-  from the other side, so a requirement inside the index or the lexicon is caught twice.
+- rule 22 — a keyword or a `Context` section in a reference file. Rule 17 checks the same ground
+  from the other side, so a requirement inside a reference file is caught twice.
 - Vocabulary — a term without a glossary entry.
 
 Every item above is a `SHOULD NOT` until the system refuses a transition on it.
