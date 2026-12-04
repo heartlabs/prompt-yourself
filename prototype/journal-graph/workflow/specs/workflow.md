@@ -32,54 +32,26 @@ Conventions used below:
 - **Gates** (`G0`–`G8`) — each gate is a row of the preceding state's transition table, and the row
   says who MAY pass it.
 - **Transitions** — a session MUST change state only along a row of the table of the state it is
-  in. The plugin never infers intent: a message the machine does not route moves nothing. An
-  interrupt moves nothing either, and the next message is a message like any other.
+  in, or by a command that has the same effect in every state. The plugin never infers intent: a
+  message the machine does not route moves nothing. An interrupt moves nothing either, and the next
+  message is a message like any other.
 - **Refusals** — a refused input changes nothing, on disk or in the state, and no table lists it.
   Each state lists its refusals below its table, naming the input and the reason.
 - **Unmarked statements** — a statement in a state section with no keyword is a `SHOULD` or a
   `SHOULD NOT`.
-
-### IDLE
-
-#### Context
-
-**Purpose** — Entry point for the state machine only. Park the agent between iterations; the human decides between a full iteration and a
-short circuit. Any input by the human changes to the next state so the agent can not act in this state by definition.
-
-**Owner** — Human.
-
-**Entered from** — `S7` without going to the other scope, or a switch into an idle scope:
-`/workflow project`, and `/workflow improve` too. Arriving through a switch is a return in both
-directions and writes nothing. In the workflow scope the badge reads `IDLE (WORKFLOW)`.
-
-#### Rules
-
-- The agent MUST NOT modify any file, or begin work before the human chooses the way to go.
-
-| input | gate | effect |
-|---|---|---|
-| `/proceed` | `G0` | moves to `S1` |
-| `/proceed q` | `G0` | moves to `S5` |
-| any other message | `G0` | moves to `S1` |
-| `/proceed s` | — | switches to the session holding the other scope's unfinished work |
-
-**Rejection reasons**
-
-- `/proceed n`: there is nothing to abandon.
-- `/proceed s`: nothing is unfinished in either scope.
-- `workflow_advance`: `IDLE` has no forward step.
 
 ### S1 ALIGNING
 
 #### Context
 
 **Purpose** — Reach a shared understanding of the intent before anything is written, so that no
-solution answers a misunderstood problem.
+solution answers a misunderstood problem. The machine starts here, and every pass that ends comes
+back here.
 
 **Owner** — Both. The agent asks and reports; the human moves the machine.
 
-**Entered from** — `G0`, `G1`, `G2`, `G4` and `G6`, and a switch back into a paused `S1`, which
-resumes the scope and waits for the human's first message.
+**Entered from** — `S7` when a pass ends, `G1`, `G2`, `G4` and `G6`, a scope switch, and
+`/proceed n`.
 
 **Guidelines** — ask, do not guess. Restate the intent and name the assumptions behind the
 restatement. Keep asking until the requirement is unambiguous, then say so.
@@ -97,16 +69,10 @@ restatement. Keep asking until the requirement is unambiguous, then say so.
 | input | gate | effect |
 |---|---|---|
 | `/proceed` | `G2` | moves to `S2` |
-| `/proceed q` | — | moves to `S5` |
-| `/proceed n` | — | aborts the iteration held here, and stays in `S1` |
-| `/proceed s` | — | switches to the session holding the iteration |
+| `/proceed q` | `G0` | moves to `S5` |
 
 **Rejection reasons**
 
-- `/proceed`: another session owns this scope's iteration.
-- `/proceed`: the session holding the iteration is in `S6`, so the switch or close dialog opens
-  instead.
-- `/proceed n`: no open iteration.
 - `workflow_advance`: a `G1` report is not a move.
 
 ### S2 SPEC DRAFTING
@@ -141,7 +107,6 @@ Ask rather than invent a decision.
 | input | gate | effect |
 |---|---|---|
 | `/proceed` | `G3` | moves to `S3` |
-| `/proceed n` | — | moves to `S1`; a plan left behind by a rework round trip is marked `aborted` |
 
 **Rejection reasons**
 
@@ -181,7 +146,6 @@ shell commands deferred to `S4` is good practice. Say what each outcome would im
 |---|---|---|
 | `workflow_advance({ state: "S4" })` | `G4` | moves to `S4`: the plan is unambiguous |
 | `workflow_advance({ state: "S1" })` | `G4` | moves to `S1`, handing the human the stuck plan; the plan stays on disk and the iteration stays open, paused and held |
-| `/proceed n` | — | moves to `S1`; the unfinished plan is archived at the next iteration |
 
 **Rejection reasons**
 
@@ -215,7 +179,6 @@ not run. Run the tests before leaving `S4`.
 |---|---|---|
 | `workflow_advance({ state: "S6" })` | `G5` | moves to `S6` |
 | `workflow_advance({ state: "S3" })` | `G5` | moves to `S3` in the same turn on the same iteration; the plan is revised rather than abandoned |
-| `/proceed n` | — | moves to `S1`, dropping the unfinished work |
 
 **Rejection reasons**
 
@@ -223,7 +186,6 @@ not run. Run the tests before leaving `S4`.
   and no approved spec.
 - `workflow_advance` to any other target: only `S3` and `S6` are exits.
 - `/proceed` and `/proceed q`: the human has no gate here.
-- `/proceed n`: the session holds no iteration, so none is marked and nothing is cleared.
 
 ### S5 QUICK PASS
 
@@ -255,7 +217,6 @@ to the human.
 | input | gate | effect |
 |---|---|---|
 | `/proceed` | `G6` | moves to `S4`, with the agreed change standing in for the plan, and nothing written on the way |
-| `/proceed n` | `G6` | moves to `S1`; an iteration ends here, and a quick pass is dropped |
 
 **Rejection reasons**
 
@@ -286,7 +247,6 @@ the case where everything passes and the behaviour is still wrong. Chat stays av
 |---|---|---|
 | `/proceed` | `G7` | moves to `S7` |
 | `/proceed q` | `G7` | moves to `S5` |
-| `/proceed n` | — | moves to `S1`, ending the iteration if any |
 
 **Rejection reasons**
 
@@ -316,7 +276,7 @@ stays until the next iteration starts.
 | input | gate | effect |
 |---|---|---|
 | *Work on the workflow* | `G8` | switches to the workflow scope |
-| *Back to idle* | `G8` | moves to this scope's `IDLE` |
+| *Back to aligning* | `G8` | moves to this scope's `S1` |
 
 **Rejection reasons**
 
@@ -324,7 +284,6 @@ stays until the next iteration starts.
   selector.
 - `/proceed`: it reopens the selector and does not advance the state.
 - `/proceed q`, `/proceed n` and `workflow_advance`: there is no free-text way out.
-- `/workflow improve` while the workflow scope is already current: a noop with a warning.
 
 ### S8 REPAIR
 
@@ -404,82 +363,14 @@ A blocked session owns no iteration, so it has no id of its own and is not part 
   archived unmarked at that scope's next start.
 - Closing marks that session closed for that scope, which lets the blocked session finish its move
   into `S2`.
-- Reopened, that session's closed scope lands in `IDLE`, with a warning that the workflow was closed
+- Reopened, that session's closed scope lands in `S1`, with a warning that the workflow was closed
   elsewhere. The old state and artifacts of the scope stay unused, and the other scope of that
   session keeps running.
 
 *See also:* [Scopes](./workflow-scopes.md)
 
-*See also:* [Operations](./operations.md)
+## The rest of the plugin
 
-## The iteration record
+*See also:* [Plugin](./plugin.md)
 
-#### Context
-
-Two sessions must agree on who owns an iteration without reading each other's memory. The state is a
-file because a file is the only thing a second process can read. A session's own state is the other
-half: it is the only state that exists while no iteration is open.
-
-#### Rules
-
-- The plugin MUST write the record when an iteration starts and clear it when the iteration ends.
-  Nothing else clears it: exit, crash, kill, `/workflow disable`, a scope switch and a headless run
-  leave it in place, so a dormant iteration is frozen, not freed.
-- The record names the iteration's id, the owning session, that session's state and the start.
-- The owning session writes the record. Every session in the scope reads it.
-- One record exists per scope. `artifacts.md` holds its name and path.
-- A session's own state lives as an entry in pi's session file, one state per scope, and the
-  plugin keeps no file of its own for it.
-- The record names the owning session's file, so another session can switch to it.
-- `closed` tombstones live in the record of the scope whose `S6` dialog did the closing.
-
-## What the agent sees
-
-#### Rules
-- The agent MUST know the current state, and what that state allows, for every model request: the
-  plugin injects a dedicated section into the model context.
-- Where the record is this session's, the state the record holds is the truth for that scope. Where
-  the record belongs to another session, the session's remembered state is. Killing the terminal in
-  `S3` and resuming later continues in `S3`.
-- The section names the current scope, its root, the artifact paths of the current state, and the
-  other scope with its state and iteration.
-- `workflow_state` is a read-only tool, active in every state and in repair mode. The tool reports state,
-  scope, the open iteration's id, purpose, permissions, valid slash commands and who owns the
-  iteration, one line per scope. The `/workflow` slash command prints the same report. When anything
-  looks inconsistent, this is how the agent finds out what is true, not the badge and not the human.
-  While disabled the tool reports only that, the scope and the state it would resume in.
-
-## Shell access
-
-#### Rules
-
-- The shell is free only in `S4` and `S8`. Everywhere else the agent has
-  `bash_approved(command, purpose, why_safe)`. The agent names the exact shell command, says what it
-  does, and says why it cannot modify anything out of scope. The human approves or denies with one
-  keypress.
-- The read-only tools `grep`, `find` and `ls` are active wherever the shell is gated, and grant
-  nothing `read` does not allow.
-- **Asking is a last resort.** The agent SHOULD NOT call `bash_approved` for what `read`, `grep`,
-  `find` or `ls` can produce. The tool exists for what is not on disk: an `npm` run, a `curl`
-  request, the state of running processes.
-- **Approval ends the work rather than starting it.** The agent does everything that does not
-  depend on the output first. Approving then produces an answer instead of starting the real work.
-  Afterwards the agent carries on in the same turn.
-- The agent SHOULD NOT use `bash_approved` to bypass the purpose of the current state: wait until you advance to a state with shell access.
-- A read-only tool the human configured stays the human's. The plugin does not take the tool away
-  where the shell is free. `/workflow disable` restores exactly the set the human configured.
-
-## Pi UX
-
-The plugin shows the state via a badge on the editor's bottom border: right-aligned, flush with
-the terminal edge, just below the input. Every state carries one disambiguating word next to the number. The words:
-`IDLE`, `S1 (ALIGN)`, `S2 (SPEC)`, `S3 (PLAN)`, `S4 (IMPLEMENT)`, `S5 (QUICK)`, `S6 (TEST)`,
-`S7 (NOTES)`, `S8 (REPAIR)`. The word is bold and colour-coded: accent in `S1`–`S3` and `S5`, success
-in `S4`, warning at `S6`. Repair mode and a block by another session are errors. Being blocked is
-colour only, with no marker character. The badge costs no extra line.
-
-A session that owns no iteration **in the current scope** is in a quick pass while in `S4`–`S6`, and
-the badge says so:
-`S4 (IMPLEMENT · NO ITERATION)`. The badge announces the absence in text rather than in another
-colour. Outside
-`S4`–`S6` having no iteration is normal and unmarked. Scope markers are in the scopes file.
+*See also:* [Scopes](./workflow-scopes.md)

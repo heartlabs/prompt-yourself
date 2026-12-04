@@ -36,15 +36,14 @@ file is what a scope adds or changes.
 One current scope per session; the other is frozen, not ended.
 
 - **`/workflow improve`** switches to the workflow scope and resumes the scope exactly where the
-  scope stopped, `IDLE` included. The switch is a noop with a warning when the session is already in
+  scope stopped, `S1` included. The switch is a noop with a warning when the session is already in
   the workflow scope. The slash command is the intent to *be* in the workflow scope, not to start
-  work in the workflow scope. The human's next message is the go, which is what entering an `IDLE`
-  scope always means.
-- **`/workflow project`** switches back and resumes the project scope as the scope stands, `IDLE`
+  work in the workflow scope. A switch never starts a turn: the human's next message is the go.
+- **`/workflow project`** switches back and resumes the project scope as the scope stands, `S1`
   included. The switch is a noop with a warning when the session is already in the project scope.
 - The two slash commands are one switch in both directions: only the scope that the slash command
   names differs. `S7`'s selector reaches the workflow scope through `/workflow improve`. No switch
-  moves a scope's state, turns `IDLE` into `S1`, or resets a paused state.
+  moves a scope's state or resets a paused state.
 - Because the plugin built the prompt in flight for the other scope, a switch aborts a running turn
   first.
 - A switch starts no turn, in any state. The switch writes one transition message and stops.

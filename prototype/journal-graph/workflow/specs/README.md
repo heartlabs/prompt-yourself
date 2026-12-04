@@ -20,9 +20,9 @@ The table names the files to start with, not every file in the folder.
 | `spec.md` | How to write a spec: keywords, style, checks. |
 | `glossary.md` | The definition of every load-bearing word. |
 | `workflow.md` | What each state allows, who owns it and where it leads; the shared conventions; iterations and sessions. |
+| `plugin.md` | What the plugin does around the machine: the iteration record, the section injected into the model context, the gated shell, the badge, repair mode, a lost record, headless modes, turning it off. |
 | `commands.md` | The slash command set, the dialogs, the key, and what a state change writes into the transcript. |
 | `artifacts.md` | Every file on disk: the specs folder, `PLAN.md`, the archive, the template, the records, the request trace. |
-| `operations.md` | Recovery and switches: repair mode, a lost record, headless modes, disabling, running the plugin, manual checks. |
 | `workflow-scopes.md` | The scope model. |
 | `spike-iterations.md` | The spike pattern. |
 

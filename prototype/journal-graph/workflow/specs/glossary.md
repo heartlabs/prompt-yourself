@@ -23,20 +23,20 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | quality gate | A check the plan names, for a change to pass before the change leaves `S4`. | [`workflow.md`](./workflow.md) |
 | quick pass | A pass that starts no iteration. | [`workflow.md`](./workflow.md) |
 | reference file | One of the three spec files that hold no requirement: the set's index, its term list, its artifact list. | [`spec.md`](./spec.md) rule 2 |
-| repair mode | The memory-only mode that locks a session to `S8` while the plugin cannot explain what the plugin sees. | [`operations.md`](./operations.md) |
+| repair mode | The memory-only mode that locks a session to `S8` while the plugin cannot explain what the plugin sees. | [`plugin.md`](./plugin.md) |
 | requirement file | Every spec file except the three reference files. | [`spec.md`](./spec.md) rule 2 |
 | requirement section | Any other section of a requirement file. | [`spec.md`](./spec.md) rule 8 |
 | scope | A name plus a root directory. | [`workflow-scopes.md`](./workflow-scopes.md) |
 | scope root | The directory a scope's artifacts live under: `.` for the project scope, `workflow/` for the workflow scope. | [`workflow-scopes.md`](./workflow-scopes.md) |
 | scope switch | The move of one session to the other scope. | [`workflow-scopes.md`](./workflow-scopes.md) |
-| session | One pi conversation, identified by pi's session id. | [`operations.md`](./operations.md) |
-| session record | The plugin's entry in pi's session file: one state per scope, and the scope that is current. | [`operations.md`](./operations.md) |
+| session | One pi conversation, identified by pi's session id. | [`plugin.md`](./plugin.md) |
+| session record | The plugin's entry in pi's session file: one state per scope, and the scope that is current. | [`plugin.md`](./plugin.md) |
 | shell command | A command the agent runs in the shell. | [`workflow.md`](./workflow.md) |
 | slash command | Text the human types that begins with `/`, handled by the plugin and never reaching the model. | [`commands.md`](./commands.md) |
 | spec | A `.md` file directly inside a scope's `specs/` folder. | [`spec.md`](./spec.md) |
 | spec set | The specs of one project, taken together. | [`spec.md`](./spec.md) |
 | spike iteration | An iteration whose spec holds expectations and whose plan holds the measurements and the answers. | [`spike-iterations.md`](./spike-iterations.md) |
-| state | One of the nine positions of the machine: `IDLE` and `S1`–`S8`. | [`workflow.md`](./workflow.md) |
+| state | One of the eight positions of the machine: `S1`–`S8`. | [`workflow.md`](./workflow.md) |
 | state section | The part of the model context that states the current state, its permissions, its guidelines and its transitions. | [`workflow.md`](./workflow.md) |
 | status line | The `> completed <date>` or `> aborted <date>` line written under a plan's heading. | [`workflow.md`](./workflow.md) |
 | transition message | A message the plugin injects into the session when a slash command changes state: it enters the transcript and the model context, and names the new state and what to do there. | [`commands.md`](./commands.md) |
