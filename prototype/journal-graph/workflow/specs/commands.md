@@ -67,5 +67,7 @@ whitespace-only editor makes the key indistinguishable from `/proceed`.
   reason: the `S7` selector going to `IDLE`, and a switch into `IDLE`.
 - Agent-owned moves do not notify: `S3` → `S4`, `S4` → `S6`, `S3` → `S1` and `S4` → `S3` all happen
   inside a turn.
-- A state-changing slash command is refused while a turn is running (see Busy turn). The plugin
-  therefore always sends the notice from an idle session.
+- A state-changing slash command is refused while a turn is running, and a typed message aborts
+  nothing; the human waits or presses Esc. `/proceed n`, `/workflow improve` and `/workflow
+  project` are the exceptions: each aborts the run first. Because no turn runs during a move, the
+  plugin always sends the notice from an idle session.

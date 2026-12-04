@@ -11,8 +11,7 @@ rules 3–5.
 - **artifact** — A file the project owns under a scope root, or one the system keeps for it
   outside the repository. The inventory lists them.
 - **badge** — The right-aligned text on the editor's bottom border that shows the current state.
-- **blocked session** — A session that stays in `S1` because another session owns that scope's
-  open iteration.
+- **blocked session** — A session that wants to start an iteration another session owns.
 - **context section** — A section under a heading reading `Context`, at any level, holding what the
   reader needs to know about the subject beyond the rules. No sentence in it states or implies a
   requirement ([`spec.md`](./spec.md) rule 24).

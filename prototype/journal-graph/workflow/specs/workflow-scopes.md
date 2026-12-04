@@ -29,8 +29,7 @@ file is what a scope adds or changes.
   iteration in each scope at the same time. `S4` in the project scope beside `S3` in the workflow
   scope is a legal pair.
 - **Blocking** — a session is blocked only in `S1`, and only in the scope whose iteration another
-  session holds. The other scope stays free, and the notice names the scope (see
-  [A blocked session](./workflow.md)).
+  session holds. The other scope stays free, and the notice names the scope.
 
 ## Switching
 
@@ -80,4 +79,4 @@ The file itself is [`artifacts.md`](./artifacts.md). What a scope adds to the re
   wrong tree.
 - `S8 (REPAIR)` carries no scope marker: repair is session-wide and edits `workflow/` regardless of
   scope.
-- A blocked session shows colour, and its notice names the scope.
+- A blocked session shows colour only.

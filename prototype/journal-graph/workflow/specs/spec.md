@@ -70,13 +70,13 @@ The following rules may be cited with their numbers later on. They are split in 
 
 1. Every file of a spec set is transitively reachable from its README.md by relative links. A link to a file
    that does not exist is a defect.
-2. A spec set has three reference files and no more. 
+2. A spec set has three reference files and no more.
   - README.md is what a reader reads first: it
-   says what the set is for and where each part begins. 
-  - glossary.md defines the terms. 
+   says what the set is for and where each part begins.
+  - glossary.md defines the terms.
   - artifacts.md says what the project's artifacts are, where each one lives, how many there are, and
-   how long each one lasts. 
-   
+   how long each one lasts.
+
    Every other spec file is a requirement file by definition.
 3. Every load-bearing term is defined once, in the glossary.
 4. A spec that uses a term in another sense is a defect. No synonym stands in for a term.
@@ -100,7 +100,7 @@ Each group below says which sections its rules bind.
 
 These rules bind both requirement- and non-requirement sections:
 
-8. A non-requirement section can be one of 
+8. A non-requirement section can be one of:
   - a section headed `Context`
   - a section headed `About`
   - or a `*Why:*` line
