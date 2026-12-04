@@ -1,152 +1,152 @@
 # Spec of specs
 
+## About
 How to write a specification: what one is for, which words carry obligation, and the style its
-rules obey. This file holds no project-specific content, so it applies to any project, and to
+rules obey. This file holds no project-specific content, so it applies to any project that decides to borrow its definition, and to
 itself.
+
+## Context
+In agentic coding the human needs to unambiguously tell the agent what they care about and what they want to achieve exactly. At the same time they want the agent to be able to make most decisions on their own so the agent can be as useful as possible. 
+
+Common failure modes are
+- Agent misunderstanding the human
+- Agent overeagerly implementing more than being asked for
+- Agent interpreting their own unreviewed past decisions as current hard requirements
+- Agent forgetting about previous requirements and introducing a regression
+- Human forgetting about their past decisions or requirements
+
+When the specification of a project is just agent generated code, tests and code comments, drift is inevitable. Also writing a spec naively without a process around it and without a clear structure and grammar makes it hard to impossible to make sure it is all complete, relevant and maintainable. 
+
+This format aims to introduce a spec format where both agent and human can easily find, maintain and define requirements and the right balance between under- and overspecifying - or rather specifying the **right** things becomes easy: the spec is complete about obligations and silent about everything else.
 
 ## What a spec is
 
-- A spec is the single source of truth for the requirements and expectations of the project.
+- A spec is the complete and single source of truth for the requirements and expectations of the current state of the project.
 - A spec states what is true when the work is done, never how to build it.
 - A spec records each decision the human took, and the reason for it, so the decision can be
   looked up later.
 - The agent edits a spec only for a change the human explicitly requested. A spec does not record
-  a decision the human is indifferent to. Signal: the agent proposed A, B and C with a suggestion,
-  and the human answered "OK".
+  a decision the human is indifferent to. 
+  **Why:** Common failure mode: the agent proposed A, B and C with a suggestion,
+  and the human answered "OK", approving this as an accepted but not the only solution. Locking in this unimportant decision in the spec may block the right path forward in the future.
 - Anything a spec does not state is not a requirement, and the agent MAY change it at will. The
-  agent SHOULD report, in the same turn, a change that alters behaviour. Unreported, the human finds
+  agent SHOULD report, in the same turn, a change that alters behaviour. 
+  **Why:** Unreported, the human finds
   the change in the work instead of in the spec.
 - A spec SHOULD NOT contain historical information that is not relevant to the current state. Once a
   requirement becomes irrelevant the agent removes it without a trace.
 
-The spec is the contract the agent works against. The spec is also where the human returns when
-the human needs to know what the human decided. Both purposes rest on one property: the spec is
-complete about obligations and silent about everything else.
-
 ## Conventions
 
+### About
 Five keywords. Four come from BCP 14 (RFC 2119 and RFC 8174) with their standard meanings; the
-fifth departs from them. A keyword carries its meaning only in capitals, and lowercase carries
-none.
+fifth departs from them. 
+
+Note: `SHOULD NOT` departs from BCP 14, which licenses deviation at the agent's discretion. Here it does
+the reverse: the agent holds no discretion, the human holds the exception. `REQUIRED`, `SHALL` and
+`OPTIONAL` are not used.
+
+### Keywords
+A keyword carries its meaning only in capitals, and lowercase carries none. A spec uses a keyword sparingly: a rule needs one only where the obligation has a level, and most normative text needs none.
 
 - `MUST` — a requirement the system enforces.
 - `MUST NOT` — a prohibition the system enforces: the agent cannot work around it.
 - `SHOULD` — a requirement nothing enforces.
 - `SHOULD NOT` — a prohibition nothing enforces, and as binding as a `MUST NOT`. The agent can
   break one only with the human's permission, never on its own.
-- `MAY` — a permission.
-
-`SHOULD NOT` departs from BCP 14, which licenses deviation at the agent's discretion. Here it does
-the reverse: the agent holds no discretion, the human holds the exception. `REQUIRED`, `SHALL` and
-`OPTIONAL` are not used.
+- `MAY` — a permission, and nothing else: never a capability, never a suggestion.
 
 The test for `MUST` and `MUST NOT`: the system refuses the action, or refuses the next transition.
-A rule a check would catch, but that the agent could work around, is a `SHOULD` or `SHOULD NOT`
+A rule a check would catch, but that the addressee could work around, is a `SHOULD` or `SHOULD NOT`
 until the system refuses on it.
 
-A spec uses a keyword sparingly: a rule needs one only where the obligation has a level, and most
-normative text needs none.
-
-## Vocabulary
-
-- Every load-bearing noun has one definition, in one place: the glossary of the project.
-- A term has one meaning in every spec, and no synonym stands in for it.
-- A term used in a rule but missing from the glossary is a defect.
+In an agentic system, `MUST` and `MUST NOT` would be enforced by the harness, while `SHOULD` or `SHOULD NOT` would live on prompt level.
 
 ## Rules
 
-Twenty-four rules, numbered so that a review can cite one. Rules 10 and 11 do not apply on a
-`*Why:*` line or inside a `Context` or `About` section.
+The following rules may be cited with their numbers later on. They are split in different sections. Each section details implicitly or explicitly where the rules apply.
 
-### Requirement files
+### General
 
-#### Obligation
-
-1. `MAY` states a permission, and nothing else: never a capability, never a suggestion.
-2. `MUST` states a requirement the system enforces.
-3. `MUST NOT` states a prohibition the system enforces.
-4. The sentence after a `SHOULD` states the consequence of skipping that behaviour.
-
-#### Sentences
-
-5. A constraint is not a permission: "at most one open request per client", never "is allowed up
-   to one".
-6. No escape clause: *if necessary*, *where possible*, *as appropriate*, *if practicable*,
-   *ideally*, *try to*, *prefer*.
-7. One rule per sentence.
-8. No sentence over 25 words.
-9. Active voice, with the acting subject named: "the server closes the socket", not "the socket
-   is closed".
-10. No pronoun for a load-bearing noun: repeat the noun. A demonstrative, an expletive or a
-    possessive whose referent is not load-bearing MAY stay.
-11. The condition comes first, the action second.
-
-#### Structure
-
-12. A rule lives in one place. A rule repeated in two sections is a defect.
-13. Every event the spec covers states its outcome: accepted, ignored or rejected. Silence about
-    one is a defect.
-14. A reason is one line, labelled `*Why:*`, placed after the rule it explains, and never
-    load-bearing.
-15. No implementation noun in a rule: no framework name, no function name, no table name.
-16. Bold only for a defined term, a label and `*Why:*`. Present tense only, and no history.
-17. A section headed `Context` holds why the thing exists, and no requirement. A section headed
-    `About` holds how to read the file. A keyword, an artifact path and a transition arrow do not
-    appear inside either.
-18. A requirement file holds requirements, `Context`, `About` and `Rules` sections, `*Why:*`
-    lines and pointer lines. A section headed `Rules` holds the requirements of the heading above
-    it, one to a line. A pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
-    where `Title` is the title of the linked file. It states no rule. No link appears in a
-    requirement file outside a pointer line.
-
-#### Vocabulary
-
-19. Every load-bearing term is defined once, in the glossary.
-20. A spec that uses a term in another sense is a defect.
-21. A new load-bearing term is added in the same edit that introduces it.
+1. Every file of a spec set is transitively reachable from its README.md by relative links. A link to a file
+   that does not exist is a defect.
+2. A spec set has three reference files and no more. 
+  - README.md is what a reader reads first: it
+   says what the set is for and where each part begins. 
+  - glossary.md defines the terms. 
+  - artifacts.md says what the project's artifacts are, where each one lives, how many there are, and
+   how long each one lasts. 
+   
+   Every other spec file is a requirement file by definition.
+3. Every load-bearing term is defined once, in the glossary.
+4. A spec that uses a term in another sense is a defect. No synonym stands in for a term.
+5. A new load-bearing term is added to the glossary in the same edit that introduces it.
+6. The agent fixes a defect in the spec in the same edit that found it.  The
+   agent stops and asks when the fix needs a decision the agent cannot take. In any case the agent reports the fix to the human.
 
 ### Reference files
 
-22. A reference file holds reference entries and one `About` section, and no requirement and no
-    `Context` section.
+7. A reference file guides the reader through the spec by giving a high-level introduction and linking to other spec files. The glossary additionally introduces common terminology. A reference file states no requirement.
 
-### Every spec file, requirement or reference
+### Requirement files
 
-23. Every file of a spec set is reachable from the set's index by relative links. A link to a
-    file that does not exist is a defect.
-24. A spec set has three reference files and no more. The index is what a reader reads first: it
-    says what the set is for and where each part begins. The lexicon defines the terms. The
-    inventory says what the project's artifacts are, where each one lives, how many there are, and
-    how long each one lasts. A spec file carries no iteration id and no archive. Every other spec
-    file is a requirement file.
+#### About
 
-## Conflicting rules
+In an requirement file there are requirement sections and non-requirement sections.
 
-Each fact has one home in the spec set, and one file owns it.
+Each group below says which sections its rules bind.
 
-A fact stated in two files, or two rules that read as contradicting each other, is a defect. It is
-fixed in the same edit that finds it; nothing here says which of the two is right. When the fix
-needs a decision the agent cannot take, the agent SHOULD stop and ask the human. Deciding alone
-would decide on the human's behalf.
+#### Both section kinds
 
-## Reviewing a spec
+These rules bind both requirement- and non-requirement sections:
 
-A spec is ready to hand over only when it passes all of the below:
+8. A non-requirement section can be one of 
+  - a section headed `Context`
+  - a section headed `About`
+  - or a `*Why:*` line
 
-- Conventions — a lowercase obligation word.
-- rule 8 — a sentence over 25 words.
-- rule 12 — a rule stated in two places.
-- rule 13 — an event without a stated outcome.
-- rule 17 — a keyword, an artifact path or a transition inside a `Context` or `About` section.
-- rule 17 — a requirement inside an `About` section: that section says how to read the file.
-- rule 17 — a paragraph outside a `Context` section with no actor and no obligation.
-- rule 23 — a dead link, or a file the index cannot reach.
-- rule 24 — reference material in any file other than one of the three reference files.
-- rule 18 — a link outside a pointer line in a requirement file.
-- rule 18 — a pointer line that is not exactly `*See also:* [Title](./file.md)`, or a pointer whose
-  label is not the linked file's title.
-- rule 22 — a keyword or a `Context` section in a reference file. Rule 17 checks the same ground
-  from the other side, so a requirement inside a reference file is caught twice.
-- Vocabulary — a term without a glossary entry.
+  Any other section is a requirement section by definition.
 
-Every item above is a `SHOULD NOT` until the system refuses a transition on it.
+  A non-requirement section can occur nested within a requirement section.
+
+  Every statement in a requirement section is binding. Vice versa, no statement in a non-requirement section may ever be formulated or interpreted as a rule or requirement.
+
+9. No sentence over 25 words.
+10. A requirement file may not link to another spec file except via pointer lines. A
+   pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
+   where `Title` is the title of the linked file.
+
+#### Requirement sections
+
+11. A `SHOULD` carries a reason: the sentence after it, or its `*Why:*` line, states why the
+    requirement matters or what skipping it costs.
+12. A constraint is not a permission: "at most one open request per client", never "is allowed up
+    to one".
+13. No escape clause: *if necessary*, *where possible*, *as appropriate*, *if practicable*,
+    *ideally*, *try to*, *prefer*.
+14. One rule per sentence.
+15. Active voice, with the acting subject named: "the server closes the socket", not "the socket
+    is closed".
+16. No pronoun for a load-bearing noun: repeat the noun. A demonstrative, an expletive or a
+    possessive whose referent is not load-bearing MAY stay.
+17. The condition comes first, the action second.
+18. A fact has one home in the spec set, and one file owns it. A fact stated twice, in one file or
+    across two, is a defect. Two rules that contradict each other are a defect. 
+19. Every event the spec covers states its outcome: accepted, ignored or rejected. Silence about
+    one is a defect.
+20. No implementation noun in a rule: no framework name, no function name, no table name.
+21. Bold only for a defined term, a label and `*Why:*`. Present tense only.
+22. Every requirement SHOULD have a test in the codebase that names the requirement in a code
+    comment.
+    *Why:* A test per requirement, rather than per implementation detail, keeps the codebase from
+    drifting from the spec. Such a test found later names what it tests.
+
+#### Non-requirement sections
+
+23. A why-line is one line, labelled `*Why:*`, placed after the rule it explains, and never
+    load-bearing.
+24. A section headed `Context` holds what the reader needs to know about the subject beyond the
+    rules: the problem, the constraints, the reasons. A sentence there never states or implies a
+    requirement.
+25. A section headed `About` holds how to read the file or the section, and states no requirement
+    either.

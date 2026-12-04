@@ -12,7 +12,7 @@ state, no gate, no slash command and no word to any state section.
 
 ## The pattern
 
-A spike iteration is an iteration. A spike iteration takes the iteration record and blocks the scope
+A spike iteration is an iteration. A spike iteration opens an iteration and blocks the scope
 as any iteration does. The iteration walks `S1`–`S7` through the same gates. `/proceed n`,
 `/proceed s`, scope switches and the archive behave as in any other iteration. Only the spec's file
 name marks a spike iteration. Nothing detects a spike at runtime.

@@ -49,7 +49,7 @@
   adds one line on stderr, once per process. This is session-wide, not per scope.
 - `PI_WORKFLOW=1` turns the workflow on for that invocation. The gates that need a keypress still
   cannot be passed. `rpc` has dialogs, so the workflow governs there as usual.
-- Being off means inert, not skipped: a headless run neither takes nor clears a record.
+- Being off means inert, not skipped: a headless run neither starts nor ends an iteration.
 
 ## Turning it off
 

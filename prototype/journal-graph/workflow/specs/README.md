@@ -32,4 +32,4 @@ Every file in `specs/` is reachable from this file by following relative links, 
 hops. A link from `workflow.md` counts as much as a link from the table above, so this folder can
 be entered wherever the question is.
 
-The rule that keeps it so is [`spec.md`](./spec.md) rule 23.
+The rule that keeps it so is [`spec.md`](./spec.md) rule 1.

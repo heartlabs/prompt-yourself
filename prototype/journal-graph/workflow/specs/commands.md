@@ -5,7 +5,7 @@
 - **`/proceed q`** — short circuit: leave before the remaining gates. Each state's Transitions say
   whether it applies there.
 - **`/proceed n`** — abandon the current scope's pass → `S1`. An iteration has its plan marked
-  `aborted` and its record cleared; a pass without an iteration is dropped. Nothing in the other
+  `aborted` and the iteration ended; a pass without an iteration is dropped. Nothing in the other
   scope is touched.
 - **`/proceed s`** — switch to the session owning the current scope's iteration. The slash command
   is a noop with a warning when that is the current session, and an error when nothing is

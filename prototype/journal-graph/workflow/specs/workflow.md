@@ -1,5 +1,7 @@
 # Workflow
 
+## Context
+
 The pi plugin in this folder implements the workflow an agent follows while working in this
 repository. The workflow is a state machine that always tells the agent where the agent is and
 what the agent can touch there. The machine enables or disables the tools of each state
@@ -10,17 +12,12 @@ The workflow exists for two problems:
 1. **The human's discipline.** It is easy to give in to "vibe coding" for the quick dopamine hit and
    lose track of what is being built. The gates force a regular reflection on how it is going and
    on what the intent still is.
-2. **The agent's bounds.** The agent MUST NOT code away while the human and the agent are still
-   planning: the tools are gone. The agent SHOULD NOT build what nobody asked for, and the agent
-   asks before widening the scope.
+2. **The agent's bounds.** It is a common failure mode for any coding agent that they overeagerly start working on things that are not ready yet or what was not even asked. The gates make it clear what is expected in a given phase and write tools are disabled in brainstorming or specification phases.
 
-The machine runs in one of two scopes, `project` or `workflow`. The scope model — roots, what each
-one owns, switching, the boundary, per-scope storage — is
-[`workflow-scopes.md`](./workflow-scopes.md). This file is the machine that runs in either.
+The machine runs in one of two scopes, `project` or `workflow`. This file is the machine that runs
+in either scope.
 
-## Artifacts
-
-Every file a scope owns, and where it lives: [`artifacts.md`](./artifacts.md).
+*See also:* [Scopes](./workflow-scopes.md), [Glossary](./glossary.md), [Spec rules](./spec.md).
 
 ## States
 
@@ -115,7 +112,7 @@ restatement. Keep asking until the requirement is unambiguous, then say so.
 - The agent SHOULD NOT sketch an implementation or start on the obvious parts.
 - `G1` is the agent's own decision that the requirement is clear. It moves nothing: while the
   requirement is unclear the agent keeps asking.
-- Arriving from `S3` with `workflow_advance` keeps the record: the plan is stuck, so the
+- Arriving from `S3` with `workflow_advance` keeps the iteration: the plan is stuck, so the
   iteration pauses for the human.
 
 | input | gate | effect |
@@ -237,7 +234,7 @@ not run. Run the tests before leaving `S4`.
 | input | gate | effect |
 |---|---|---|
 | `workflow_advance({ state: "S6" })` | `G5` | moves to `S6` |
-| `workflow_advance({ state: "S3" })` | `G5` | moves to `S3` in the same turn and with the same record; the iteration stays open and the plan is revised rather than abandoned |
+| `workflow_advance({ state: "S3" })` | `G5` | moves to `S3` in the same turn on the same iteration; the plan is revised rather than abandoned |
 | `/proceed n` | — | moves to `S1`, dropping the unfinished work |
 
 **Rejection reasons**
@@ -258,12 +255,12 @@ or a cosmetic bug. The human still decides what is small.
 **Owner** — Both; only the human decides that a short circuit is allowed.
 
 **Entered from** — `G0` (small change), `S1` (the short circuit taken before a plan exists) or `G7`
-(bug or cosmetic issue). None of them changes ownership: the pass keeps the record it arrived
+(bug or cosmetic issue). None of them changes ownership: the pass keeps the iteration it arrived
 with, or arrives without one.
 
-**With a record** — a small fix inside the scope's still-open iteration. The record, id and plan
-are kept (`G7`, and `S1` while the iteration is open). **Without one** — no record, no id, no plan
-(`G0`, `S1` before an iteration is opened, and `G7` coming back from `S6` inside a quick pass).
+**With an iteration** — a small fix inside the scope's still-open iteration. Id and plan are kept
+(`G7`, and `S1` while the iteration is open). **Without one** — no iteration, no id, no plan (`G0`,
+`S1` before an iteration is opened, and `G7` coming back from `S6` inside a quick pass).
 
 **Guidelines** — keep it a conversation. Confirm the change is small and agreed before
 implementation starts. If the change needs a spec or plan change, say so and hand the decision back
@@ -278,7 +275,7 @@ to the human.
 | input | gate | effect |
 |---|---|---|
 | `/proceed` | `G6` | moves to `S4`, with the agreed change standing in for the plan, and nothing written on the way |
-| `/proceed n` | `G6` | moves to `S1`; with a record the iteration ends here, and without one the pass is dropped |
+| `/proceed n` | `G6` | moves to `S1`; an iteration ends here, and a quick pass is dropped |
 
 **Rejection reasons**
 
@@ -309,7 +306,7 @@ the case where everything passes and the behaviour is still wrong. Chat stays av
 |---|---|---|
 | `/proceed` | `G7` | moves to `S7` |
 | `/proceed q` | `G7` | moves to `S5` |
-| `/proceed n` | — | moves to `S1`, freeing the record if any |
+| `/proceed n` | — | moves to `S1`, ending the iteration if any |
 
 **Rejection reasons**
 
@@ -333,7 +330,7 @@ stays until the next iteration starts.
 #### Rules
 
 - The agent MUST NOT act here: it modifies no file, and it is asked nothing.
-- The iteration is closed and the iteration record is cleared upon entering S7 
+- The iteration ends on entering `S7`. 
 - The selector owns the input while it is open, so chat is unavailable rather than discouraged.
 
 | input | gate | effect |
@@ -393,13 +390,12 @@ There is no heartbeat and no unlock slash command: the file is the only state. *
 second pi process on the same folder shares the files and needs no further protocol.
 
 Nothing protects two sessions from editing the same file, in one scope or across the boundary. The
-record protects the iteration's artifacts, not the working tree: the spec in flight, `PLAN.md`, the
+open iteration protects its artifacts, not the working tree: the spec in flight, `PLAN.md`, the
 archive and the human's hand-test of a planned change.
 
-The record is what keeps two sessions out of each other's way. A scope holds one iteration at a
-time, so it holds one record, one id and one plan. The record is the session's claim on that
-iteration, and only the session that started it has one. A quick pass claims nothing, so it holds
-no record.
+An iteration is what keeps two sessions out of each other's way. A scope holds one at a time, with
+one id and one plan. The session that started an iteration owns it, and no other session owns it. A
+quick pass owns none.
 
 ### A blocked session
 
@@ -418,7 +414,7 @@ stay available, and so does the other scope.
 - The plugin MUST enter repair mode when it detects multiple sessions in the same scope holding an iteration. Example: another session holds an iteration while the current session is in `S2`.
 - When the holder is in `S6`, `/proceed` opens a dialog instead: *Switch to it* or *Close it and
   continue*. One keypress each, and dismissing the dialog changes nothing.
-- *Close it* clears that scope's record, which ends that session's iteration there. The plan is
+- *Close it* ends that session's iteration in that scope. The plan is
   archived unmarked at that scope's next start.
 - The mark closes that session for that scope, and it lets the blocked session finish its move into
   `S2`.
@@ -427,6 +423,27 @@ stay available, and so does the other scope.
   session keeps running.
 
 *See also:* [Scopes](./workflow-scopes.md), [Operations](./operations.md).
+
+## The iteration record
+
+#### Context
+
+Two sessions must agree on who owns an iteration without reading each other's memory. The state is a
+file because a file is the only thing a second process can read. A session's own state is the other
+half: it is the only state that exists while no iteration is open.
+
+#### Rules
+
+- The plugin MUST write the record when an iteration starts and clear it when the iteration ends.
+  Nothing else clears it: exit, crash, kill, `/workflow disable`, a scope switch and a headless run
+  leave it in place, so a dormant iteration is frozen, not freed.
+- The record names the iteration's id, the owning session, that session's state and the start.
+- The owning session writes the record. Every session in the scope reads it.
+- One record exists per scope. `artifacts.md` holds its name and path.
+- A session's own state lives as an entry in pi's session file, one state per scope, and the
+  plugin keeps no file of its own for it.
+- The record names the owning session's file, so another session can switch to it.
+- `closed` tombstones live in the record of the scope whose `S6` dialog did the closing.
 
 ## What the agent sees
 
@@ -470,7 +487,7 @@ just below the input. Every state carries one disambiguating word next to the nu
 in `S4`, warning at `S6`. Repair mode and a block by another session are errors. Being blocked is
 colour only, with no marker character. The badge costs no extra line.
 
-In the three states where an iteration can be live (`S4`–`S6`), a session with no iteration record
+In the three states where an iteration can be live (`S4`–`S6`), a session that owns no iteration
 **in the current scope** is in a quick pass, and the badge says so: 
 `S4 (IMPLEMENT · NO ITERATION)`. The badge announces the absence in text rather than in another colour. Outside 
 `S4`–`S6` having no iteration is normal and unmarked. Scope markers are in the scopes file.
