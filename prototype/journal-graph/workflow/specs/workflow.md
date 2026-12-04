@@ -357,7 +357,7 @@ for the fix to take effect, and `/workflow disable` is the escape while the plug
 **Rejection reasons**
 
 - every state-changing slash command and `workflow_advance`: refused.
-- `/workflow repair`: the session stays, with a notice saying so.
+- `/workflow repair`: the session stays, with a notification saying so.
 - `/workflow disable`: still works, and it is the way out of a broken repair mode.
 
 ## Coordination

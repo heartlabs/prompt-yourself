@@ -29,7 +29,7 @@ file is what a scope adds or changes.
   iteration in each scope at the same time. `S4` in the project scope beside `S3` in the workflow
   scope is a legal pair.
 - **Blocking** — a session is blocked only in `S1`, and only in the scope whose iteration another
-  session holds. The other scope stays free, and the notice names the scope.
+  session holds. The other scope stays free, and the notification names the scope.
 
 ## Switching
 
@@ -47,11 +47,12 @@ One current scope per session; the other is frozen, not ended.
   moves a scope's state, turns `IDLE` into `S1`, or resets a paused state.
 - Because the plugin built the prompt in flight for the other scope, a switch aborts a running turn
   first.
-- A switch starts no turn, in any state. The switch writes one line and stops. What that line says
-  per state, and why a turn would be wrong: [Handover](./commands.md).
+- A switch starts no turn, in any state. The switch writes one transition message and stops.
+
+*See also:* [Transition messages](./commands.md)
 - **`/proceed s`** targets the holder of the *current* scope's iteration. If the session that the
   slash command switches to sits in the other scope, the switch also makes the iteration's scope
-  current in that session. The switch announces this with a notice. Nothing else re-orders the
+  current in that session. The switch announces this with a transition message. Nothing else re-orders the
   scopes.
 
 ## The scope boundary
@@ -66,7 +67,7 @@ One current scope per session; the other is frozen, not ended.
 The file itself is [`artifacts.md`](./artifacts.md). What a scope adds to the record file:
 
 - `closed` tombstones live in the record file of the scope whose `S6` dialog did the closing.
-  Closing a session backstage resets that session in that scope only, with a notice naming the
+  Closing a session backstage resets that session in that scope only, with a notification naming the
   scope. The other scope keeps running.
 - An iteration id is per scope and never repeats. The plugin derives the id from that scope's
   archive, the plan header and the scope's own record. Gaps are allowed. Every scope numbers from 1.

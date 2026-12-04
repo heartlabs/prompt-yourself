@@ -22,7 +22,7 @@
   in either scope, and leaves both scopes' recorded states untouched. After the restart the session
   resumes in the scope that is current, in the state each scope holds.
 - The mode exists only in the running pi process. Restarting clears repair mode, which makes a fix take
-  effect. If the inconsistency survives, the mode returns. The notice prints the record file's
+  effect. If the inconsistency survives, the mode returns. The notification prints the record file's
   path: delete that file, or use `/workflow disable`, which works from repair mode. Repair mode
   never deletes the record. *Why:* the record is the evidence of the bug.
 
@@ -83,7 +83,7 @@ trust the first time.
   that session owns.
 - **The iteration record files** can be deleted. That clears ownership in that scope without
   touching any session, and forgets the iteration id (see A lost iteration record file). The repair
-  notice prints the path, which is the moment the human needs the path.
+  notification prints the path, which is the moment the human needs the path.
 - **Request trace**: the trace exists so that a lost provider cache can be attributed afterwards,
   and the plugin never reads the trace back. One file per project, one line per model request. Delete the trace whenever the human likes, and
   `node workflow/tools/cache-report.mjs <session-dir>` prints the cache losses it can see.
@@ -94,7 +94,7 @@ trust the first time.
   removing its `AGENTS.md`, would make the hack unnecessary.
 - **Gaps**: [`TODO.md`](../TODO.md) lists what the spec describes and the code does not do yet.
   **Tests**: `cd workflow && npm run check` runs the typecheck plus the tests. The tests cover the
-  transition table, permissions, handover, iteration records, artifacts, scopes and the handlers.
+  transition table, permissions, transition messages, iteration records, artifacts, scopes and the handlers.
 
 ## Manual checks
 
