@@ -1,13 +1,13 @@
 # Workflow — two scopes
 
-The workflow runs in one of two scopes, fixed in the plugin and not configurable. A **scope** is a
-name plus a root directory. A scope is the unit of the workflow: it owns its iteration numbering,
-its open iteration, its specs, plan, archive, blocking and quick passes. The human develops the
-plugin in the workflow scope, so the workflow governs the work on the plugin. Both happen in the
-same pi session as the prototype.
+The workflow runs in one of two scopes, fixed and not configurable. A **scope** is a name plus a
+root directory. A scope is the unit of the workflow: it owns its iteration numbering, its open
+iteration, its specs, plan, archive, blocking and quick passes. The human develops the plugin in the
+workflow scope, so the workflow governs the work on the plugin. Both happen in the same session as
+the prototype.
 
-The machine itself — states, gates, coordination, UX — is in [`workflow.md`](./workflow.md). This
-file is what a scope adds or changes.
+The machine itself — states, events, gates, coordination — is in `workflow.md`. This file is what a
+scope adds or changes.
 
 ## Scope
 
@@ -18,10 +18,10 @@ file is what a scope adds or changes.
 
 - Every artifact path of a state is relative to the current scope's root. This is the only thing a
   scope changes about the state machine.
-- Nothing is shared between the two except the plugin and the session.
-- One plugin instance, one pi process. The working directory stays the project root. The workflow
-  scope is a virtual root inside the project root, not a second pi session and not a second
-  extension. Switching scopes restarts and reloads nothing.
+- Nothing is shared between the two except the harness and the session.
+- One harness instance, one process. The working directory stays the project root. The workflow
+  scope is a virtual root inside the project root, not a second session and not a second copy of the
+  harness. Switching scopes restarts and reloads nothing.
 
 ## What a scope owns
 
@@ -33,26 +33,30 @@ file is what a scope adds or changes.
 
 ## Switching
 
-One current scope per session; the other is frozen, not ended.
+One current scope per session; the other is frozen, not ended. Two events change the scope and
+nothing else:
 
-- **`/workflow improve`** switches to the workflow scope and resumes the scope exactly where the
-  scope stopped, `S1` included. The switch is a noop with a warning when the session is already in
-  the workflow scope. The slash command is the intent to *be* in the workflow scope, not to start
-  work in the workflow scope. A switch never starts a turn: the human's next message is the go.
-- **`/workflow project`** switches back and resumes the project scope as the scope stands, `S1`
-  included. The switch is a noop with a warning when the session is already in the project scope.
-- The two slash commands are one switch in both directions: only the scope that the slash command
-  names differs. `S7`'s selector reaches the workflow scope through `/workflow improve`. No switch
-  moves a scope's state or resets a paused state.
-- Because the plugin built the prompt in flight for the other scope, a switch aborts a running turn
-  first.
-- A switch starts no turn, in any state. The switch writes one transition message and stops.
+- **`human: work on the workflow`** switches to the workflow scope and resumes the scope exactly
+  where the scope stopped, `S1` included.
+- **`human: work on the project`** switches back and resumes the project scope as the scope stands,
+  `S1` included.
+- The two events are one switch in both directions: only the scope that the event names differs.
+- `S7` exits through `human: work on the workflow`, which ends the pass there before it switches.
+- A switch moves no state, so no transition table lists a switch. `S7` is the exception: the switch
+  ends the pass there, in the scope the session leaves.
+- For `S1`–`S4` the line names the scope, the state the session is still in, and that the work on disk
+  is unchanged. Continue the work when the human says to.
+  *Why:* switching is the human moving to speak. A turn would get in front of the message they came
+  to type, or ask them something they did not ask.
+- For `S5`–`S7` the line is the state's ordinary transition message.
+- A paused `S2`–`S4` waits for the human instead of resuming on its own.
+- `S7` does not offer `human: work on the project`: `S7` offers the switch to the workflow scope
+  and a new pass.
+- The switch event is the intent to *be* in that scope, not to start work in that scope.
+- When a session switches to the session that holds an iteration in the other scope, the iteration's
+  scope becomes current there. Nothing else re-orders the scopes.
 
-*See also:* [Transition messages](./commands.md)
-- **`/proceed s`** targets the holder of the *current* scope's iteration. If the session that the
-  slash command switches to sits in the other scope, the switch also makes the iteration's scope
-  current in that session. The switch announces this with a transition message. Nothing else re-orders the
-  scopes.
+*See also:* [Harness](./harness.md)
 
 ## The scope boundary
 
@@ -63,20 +67,13 @@ One current scope per session; the other is frozen, not ended.
 
 ## Records
 
-The file itself is [`artifacts.md`](./artifacts.md). What a scope adds to the record file:
+The file itself is in `artifacts.md`. What a scope adds to the record file:
 
-- `closed` tombstones live in the record file of the scope whose `S6` dialog did the closing.
-  Closing a session backstage resets that session in that scope only, with a notification naming the
-  scope. The other scope keeps running.
-- An iteration id is per scope and never repeats. The plugin derives the id from that scope's
+- An iteration id is per scope and never repeats. The harness derives the id from that scope's
   archive, the plan header and the scope's own record. Gaps are allowed. Every scope numbers from 1.
 
-## Pi UX
+*See also:* [Workflow](./workflow.md)
 
-- The badge shows the current scope's state. The workflow scope is marked in words:
-  `S3 (PLAN · WORKFLOW)`, and a quick pass there reads `S4 (IMPLEMENT · WORKFLOW · NO ITERATION)`.
-  The project scope stays unmarked: it is the default, and the marker exists to stop you editing the
-  wrong tree.
-- `S8 (REPAIR)` carries no scope marker: repair is session-wide and edits `workflow/` regardless of
-  scope.
-- A blocked session shows colour only.
+*See also:* [Artifacts](./artifacts.md)
+
+*See also:* [Pi plugin](./pi-plugin.md)

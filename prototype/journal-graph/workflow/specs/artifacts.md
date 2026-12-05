@@ -32,5 +32,5 @@ These live outside the repository, under the agent directory.
   project.
 
 *See also:* [Workflow](./workflow.md)
-*See also:* [Plugin](./plugin.md)
+*See also:* [Pi plugin](./pi-plugin.md)
 *See also:* [Spike iterations](./spike-iterations.md)

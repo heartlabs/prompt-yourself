@@ -11,8 +11,8 @@ requirements and steps.
 
 ## The pattern
 
-A spike workflow is a normal workflow: a spike adds no state, no gate, no slash command and no word
-to any state section. Only the spec's file name marks a spike iteration, and nothing detects a spike
+A spike workflow is a normal workflow: a spike adds no state, no gate, no event and no word to any
+state section. Only the spec's file name marks a spike iteration, and nothing detects a spike
 at runtime.
 
 The two documents hold different content:
@@ -29,7 +29,7 @@ The two documents hold different content:
 
 ## The spec file
 
-- The name is `specs/<topic>-spike.md`. The human supplies the topic; the plugin fixes the suffix. A
+- The name is `specs/<topic>-spike.md`. The human supplies the topic; the harness fixes the suffix. A
   spike spec is the only spec whose name ends in `-spike.md`.
 - A spike spec is not a durable specification, and no later iteration promotes a spike spec into
   one. The content is expectations: a rename would turn what the human expects to learn into a claim
@@ -63,10 +63,10 @@ Throwaway code is allowed; leftovers are not.
   the folder enters git. One consequence is accepted: that `.gitignore` shows as untracked until
   somebody commits it.
 - The agent creates the folder with the shell once the work needs it. That means `S4`: the gated
-  states have no shell, so the folder cannot exist earlier. The plugin provides no tool for this.
-- The plugin deletes the folder when the iteration ends: on entering `S7`, and on `/proceed n`. A
-  scope switch keeps the folder, because a switch pauses the iteration and the resume has to find
-  the workbench. A missing folder is not an error.
+  states have no shell, so the folder cannot exist earlier. The harness provides no tool for this.
+- The harness deletes the folder when the iteration ends: on entering `S7`, and on
+  `human: abandon`. A scope switch keeps the folder, because a switch pauses the iteration and the
+  resume has to find the workbench. A missing folder is not an error.
 - Nothing in the folder survives the iteration, by design: the folder is a workbench, not an
   artifact.
 

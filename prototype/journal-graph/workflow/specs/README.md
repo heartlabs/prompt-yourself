@@ -1,7 +1,8 @@
 # The workflow plugin: specifications
 
-The plugin in `../src` implements the workflow an agent follows in this repository. This
-folder holds the complete spec for the plugin.
+The plugin in `../src` implements the workflow an agent follows in this repository. This folder
+holds the complete spec for the plugin, in three layers: the machine, what a host must provide to run
+the machine, and what the pi implementation does with it.
 
 If you are new here, start with the table below.
 
@@ -19,12 +20,16 @@ The table names the files to start with, not every file in the folder.
 | --- | --- |
 | `spec.md` | How to write a spec: keywords, style, checks. |
 | `glossary.md` | The definition of every load-bearing word. |
-| `workflow.md` | What each state allows, who owns it and where it leads; the shared conventions; iterations and sessions. |
-| `plugin.md` | What the plugin does around the machine: the iteration record, the section injected into the model context, the gated shell, the badge, repair mode, a lost record, headless modes, turning it off. |
-| `commands.md` | The slash command set, the dialogs, the key, and what a state change writes into the transcript. |
+| `workflow.md` | The machine: which states exist, what each state is for and allows, the events, the gates, and where each state leads. Names no instrument. |
+| `harness.md` | What a host must provide to run the machine: the record, the injected state, the tools, the write gate, the transition message, notifications, repair mode. Names no host. |
+| `pi-plugin.md` | The pi implementation: the slash commands and the key, the dialogs, the message types, the tools pi provides, the badge, the modes, the switch. |
 | `artifacts.md` | Every file on disk: the specs folder, `PLAN.md`, the archive, the template, the records, the request trace. |
 | `workflow-scopes.md` | The scope model. |
 | `spike-iterations.md` | The spike pattern. |
+
+Where a sentence belongs is decided by one question, asked in this order: does the sentence need a
+host at all; does the sentence still hold with the host's name removed; does the sentence need the
+host's nouns.
 
 ## Reachability
 

@@ -19,7 +19,7 @@ in either scope.
 
 *See also:* [Glossary](./glossary.md)
 
-*See also:* [Spec rules](./spec.md)
+*See also:* [Spec of specs](./spec.md)
 
 ## States
 
@@ -31,11 +31,11 @@ Conventions used below:
   says who MAY pass it.
 - **Events** — a row's event is written `<actor>: <name>`, with the actor `human` or `agent`. An
   event names a decision rather than a destination, so two rows may carry the same event.
-  `plugin.md` states the instrument that fires each event.
+  `pi-plugin.md` states the instrument that fires each event.
 - **Transitions** — a session MUST change state only along a row of the table of the state the
-  session is in. An event whose effect is the same in every state needs no row: `human: abandon`
-  is one. It moves to `S1` from every state, and it marks the iteration's plan
-  `> abandoned <date>`. The machine never infers intent: a message the machine does not route
+  session is in. An event that behaves the same in every state needs no row: `human: abandon` is
+  one. It moves to `S1`, and it marks the plan `> abandoned <date>`. A state that refuses the event
+  says so below its table. The machine never infers intent: a message the machine does not route
   moves nothing. An interrupt moves nothing either, and the next message is a message like any
   other.
 - **Refusals** — a refused event changes nothing, on disk or in the state, and no table lists it.
@@ -285,14 +285,17 @@ stays until the next iteration starts.
 
 - a dismissal: nothing is chosen, and the session stays in `S7`.
 - `human: proceed`: it moves nothing, and `S7` offers the decision again.
-- `human: quick pass`, `human: abandon` and any agent event: there is no free-text way out.
+- `human: abandon`: the pass ends on entering `S7`, so there is nothing left to abandon.
+- `human: quick pass` and any agent event: there is no free-text way out.
+
+*See also:* [Workflow — two scopes](./workflow-scopes.md)
 
 ### S8 REPAIR
 
 #### Context
 
-**Purpose** — Fix the plugin when the plugin cannot explain what it sees. Not a place to work: the
-failsafe.
+**Purpose** — Fix the implementation when the implementation cannot explain what it sees. Not a place
+to work: the failsafe.
 
 **Owner** — Both. A free session: chat and edits alternate freely.
 
@@ -310,7 +313,7 @@ the next restart.
   session has.
 - The agent MUST NOT permanently add a tool to the session: a tool added in `S8` MUST be removed
   again when the session leaves.
-- The agent SHOULD NOT touch the project outside `workflow/`: `S8` fixes the plugin, not the
+- The agent SHOULD NOT touch the project outside `workflow/`: `S8` fixes the implementation, not the
   project.
 - No event moves the session out of `S8`: the state has no exit, so it has no transition table. A
   restart clears repair mode, which is the only other way out.
@@ -370,6 +373,6 @@ A blocked session owns no iteration, so it has no id of its own and is not part 
 
 ## The rest of the spec
 
-*See also:* [Plugin](./plugin.md)
+*See also:* [Pi plugin](./pi-plugin.md)
 
 *See also:* [Workflow — two scopes](./workflow-scopes.md)
