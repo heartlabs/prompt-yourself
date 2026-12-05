@@ -8,13 +8,13 @@ injects into the model context, the shell the plugin gates, and the badge the pl
 
 ## The iteration record
 
-#### Context
+### Context
 
 Two sessions must agree on who owns an iteration without reading each other's memory. The state is a
 file because a file is the only thing a second process can read. A session's own state is the other
 half: it is the only state that exists while no iteration is open.
 
-#### Rules
+### Rules
 
 - The plugin MUST write the record when an iteration starts and clear it when the iteration ends.
   Nothing else clears it: exit, crash, kill, `/workflow disable`, a scope switch and a headless run
@@ -26,6 +26,22 @@ half: it is the only state that exists while no iteration is open.
   plugin keeps no file of its own for it.
 - The record names the owning session's file, so another session can switch to it.
 - `closed` tombstones live in the record of the scope whose `S6` dialog did the closing.
+
+### A lost iteration record file
+
+- In `S2` and `S3` the state proves the iteration, so the plugin re-creates the record with the next
+  id and nothing on disk moves.
+- In `S1` nothing proves the iteration. A record there is a paused iteration, lost the same way.
+  The plugin says so once, at the moment the plugin notices the loss. The next `/proceed` starts a
+  new iteration, and the plan stays unmarked until that one archives it.
+- In `S4`–`S6` nothing distinguishes the two cases either: a session with no record there is a
+  quick pass. Nothing tells such a session from a session whose record disappears. The iteration is
+  gone. The session continues as a quick pass, told once at the moment the plugin notices the loss.
+  From then on `S4` → `S3` is refused, `S7` marks nothing, and the plan stays unmarked until the next
+  iteration archives it.
+- Losing one scope's record says nothing about the other. This is the only way an iteration
+  disappears without a trace, and the reason nothing else creates a record. Every other record has
+  an iteration behind it.
 
 ## What the agent sees
 
@@ -43,23 +59,79 @@ half: it is the only state that exists while no iteration is open.
   looks inconsistent, this is how the agent finds out what is true, not the badge and not the human.
   While disabled the tool reports only that, the scope and the state it would resume in.
 
-## Shell access
+### Transition messages
 
-#### Rules
+- A slash command never reaches the model, so every state change that a slash command causes writes
+  one line into the transcript. The line names the new state and what to do, or not to do, there.
+- The line is a displayed custom message, not a user message. A missing transition message can
+  therefore be seen while the workflow itself is being worked on.
+- The split is a rule. A user message is only ever text the human typed and submitted, exactly as
+  written, with nothing added. Everything the plugin says is a displayed custom message. The one
+  exception is the editor text the `/proceed` key carries.
+- The line starts a turn where the destination expects the agent to act now, and starts none
+  anywhere else.
+- **A scope switch starts no turn, whatever state the switch lands in.** *Why:* switching is the
+  human moving to speak. A turn would get in front of the message they came to type, or ask them
+  something they did not ask. So the switch writes one line and stops. For `S1`–`S4` the line says
+  the session is in the `<scope>` scope, still in `<state>`, and the work on disk is unchanged.
+  Continue the work when the human says to. For `S5`, `S6` and `S7` the line is the state's ordinary
+  transition message. The agent's next turn is the human's next message, read with that state's own
+  prompt. A paused `S2`–`S4` therefore waits for the human instead of resuming on its own.
+- Agent-owned moves do not notify: `S3` → `S4`, `S4` → `S6`, `S3` → `S1` and `S4` → `S3` all happen
+  inside a turn.
+- A state-changing slash command is refused while a turn is running, and a typed message aborts
+  nothing; the human waits or presses Esc. `/proceed n`, `/workflow improve` and `/workflow project`
+  are the exceptions: each aborts the turn first. Because no turn runs during a move, the plugin
+  always sends the transition message while no turn is running.
+
+## Slash commands
+
+- **`/proceed`** — the forward step at every human gate except `G8`, which the `S7` selector
+  decides.
+- **`/proceed q`** — leaves before the remaining gates. Each state's Transitions say whether it
+  applies there.
+- **`/proceed n`** — invalidates the pass. The session returns to `S1`, the scope's iteration
+  record is released, and the plan is marked `abandoned` if the iteration wrote one. The effect is the
+  same in every state, so no table lists it. Nothing in the other scope is touched. Answers with an
+  error when the scope holds no iteration.
+- **`/proceed s`** — switch to the session owning the current scope's iteration. The slash command
+  is a noop with a warning when that is the current session, and an error when nothing is
+  unfinished.
+- **`/workflow`** — reports both scopes, like `workflow_state`.
+- **`/workflow improve`** / **`/workflow project`** — switch scope (see the scopes file). Both are
+  available in every state, from either scope, and both are rejected in `S8` and while the workflow
+  is disabled.
+- **`/workflow repair`** — forces repair mode from any state.
+- **`/workflow enable`** / **`/workflow disable`** — the workflow switch.
+
+### Short key
+`/proceed` has a shortkey: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered
+beside it as the fallback. This key has the same effect as typing `/proceed` without arguments. Additionally the text in the chat input is sent as a user message immediately after the state change. This allows the human to send a response and proceed to the next state within the same turn.
+When the state does not move, the text stays in the editor untouched.
+The text also stays when the target state has chat disabled (`S6` → `S7`). 
+An empty or whitespace-only input sends no user message and is identical to typing `/proceed`. 
+
+## Shell access
+### Context
+Full shell access is also full write access: a command the agent can run can change any file the
+agent can reach. A state that disables the write tools therefore loses the shell too. Some work
+still needs a command that only reads, and `bash_approved` covers that case.
+
+### Rules
 
 - The shell is free only in `S4` and `S8`. Everywhere else the agent has
   `bash_approved(command, purpose, why_safe)`. The agent names the exact shell command, says what it
   does, and says why it cannot modify anything out of scope. The human approves or denies with one
   keypress.
-- The read-only tools `grep`, `find` and `ls` are active wherever the shell is gated, and grant
-  nothing `read` does not allow.
-- **Asking is a last resort.** The agent SHOULD NOT call `bash_approved` for what `read`, `grep`,
-  `find` or `ls` can produce. The tool exists for what is not on disk: an `npm` run, a `curl`
-  request, the state of running processes.
-- **Approval ends the work rather than starting it.** The agent does everything that does not
-  depend on the output first. Approving then produces an answer instead of starting the real work.
-  Afterwards the agent carries on in the same turn.
-- The agent SHOULD NOT use `bash_approved` to bypass the purpose of the current state: wait until you advance to a state with shell access.
+- The read-only tools `grep`, `find` and `ls` are active wherever `bash_approved` is available. The
+  agent SHOULD use `bash_approved` only for what the read tools cannot give: an `npm` run, a `curl`
+  request, the state of running processes. 
+  *Why:* the human has to understand the command before
+  approving, and the agent cannot progress until the human decides.
+- The agent SHOULD NOT use `bash_approved` to write files: writing is what the gate exists to
+  prevent.
+- The agent SHOULD complete the main part of the turn's work before calling `bash_approved`, so the
+  human knows an answer follows shortly after approving.
 - A read-only tool the human configured stays the human's. The plugin does not take the tool away
   where the shell is free. `/workflow disable` restores exactly the set the human configured.
 
@@ -102,22 +174,6 @@ colour. Outside
   file's path: delete that file, or use `/workflow disable`, which works from repair mode. Repair
   mode never deletes the record. *Why:* the record is the evidence of the bug.
 
-## A lost iteration record file
-
-- In `S2` and `S3` the state proves the iteration, so the plugin re-creates the record with the next
-  id and nothing on disk moves.
-- In `S1` nothing proves the iteration. A record there is a paused iteration, lost the same way.
-  The plugin says so once, at the moment the plugin notices the loss. The next `/proceed` starts a
-  new iteration, and the plan stays unmarked until that one archives it.
-- In `S4`–`S6` nothing distinguishes the two cases either: a session with no record there is a
-  quick pass. Nothing tells such a session from a session whose record disappears. The iteration is
-  gone. The session continues as a quick pass, told once at the moment the plugin notices the loss.
-  From then on `S4` → `S3` is refused, `S7` marks nothing, and the plan stays unmarked until the next
-  iteration archives it.
-- Losing one scope's record says nothing about the other. This is the only way an iteration
-  disappears without a trace, and the reason nothing else creates a record. Every other record has
-  an iteration behind it.
-
 ## Headless modes
 
 - `print` (`-p`) and `json` cannot show a dialog, so the workflow is off there: no state section, no
@@ -143,12 +199,6 @@ colour. Outside
 - While the workflow is disabled, `/workflow enable` is the only slash command that acts; the rest
   are answered with an error. `/workflow` with no argument says that the workflow is disabled, and
   `workflow_state` reports the scope and the state it would resume in.
-
-## Reloading
-
-- A code change needs `/reload` or a restart, and the badge appears once the workflow is enabled. A
-  reload resumes the state from the session record and the iteration records, so a reload costs a
-  turn, not an iteration.
 
 *See also:* [Workflow](./workflow.md)
 
