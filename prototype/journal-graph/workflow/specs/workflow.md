@@ -10,7 +10,9 @@ The workflow exists for two problems:
 1. **The human's discipline.** It is easy to give in to "vibe coding" for the quick dopamine hit and
    lose track of what is being built. The gates force a regular reflection on how it is going and
    on what the intent still is.
-2. **The agent's bounds.** It is a common failure mode for any coding agent that they overeagerly start working on things that are not ready yet or what was not even asked. The gates make it clear what is expected in a given phase and write tools are disabled in brainstorming or specification phases.
+2. **The agent's bounds.** Any coding agent has a common failure mode: it starts working on work
+   that is not ready, or that nobody asked for. The gates make it clear what is expected in a given
+   phase and write tools are disabled in brainstorming or specification phases.
 
 The machine runs in one of two scopes, `project` or `workflow`. This file is the machine that runs
 in either scope.
@@ -34,7 +36,8 @@ Conventions used below:
   `pi-plugin.md` states the instrument that fires each event.
 - **Transitions** — a session MUST change state only along a row of the table of the state the
   session is in. An event that behaves the same in every state needs no row: `human: abandon` is
-  one. It moves to `S1`, and it marks the plan `> abandoned <date>`. A state that refuses the event
+  one. That event moves to `S1` and marks the plan `> abandoned <date>`. A state that refuses the
+  event
   says so below its table. The machine never infers intent: a message the machine does not route
   moves nothing. An interrupt moves nothing either, and the next message is a message like any
   other.
@@ -61,7 +64,7 @@ restatement. Keep asking until the requirement is unambiguous, then say so.
 
 #### Rules
 
-- The agent MAY ask questions, read the repo, propose options, state its own uncertainty and report
+- The agent MAY ask questions, read the repo, propose options, voice uncertainty and report
   status.
 - The agent MUST NOT modify any file, including a spec.
 - `G1` is the agent's own decision that the requirement is clear. It moves nothing: while the
@@ -102,10 +105,10 @@ Ask rather than invent a decision.
 - The agent complies with every requirement of the spec of specs for every edit.
 - The agent answers a message that questions the wording with an edit in place, not with a reply.
 - The human MAY edit a spec file by hand: the spec is the only artifact that the human and the
-  agent both write. The agent SHOULD check for a hand edit at the start of every turn, because a
-  missed edit means the agent works from a stale spec.
-- Entering `S2` without already holding an iteration starts one: the scope allocates the next id
-  and archives the previous iteration's plan in the same step.
+  agent both write. The agent SHOULD check for a hand edit at the start of every turn. A missed edit
+  means the agent works from a stale spec.
+- Entering `S2` without an iteration starts one. The scope allocates the next id and archives the
+  previous iteration's plan in the same step.
 
 | event | gate | effect |
 |---|---|---|
@@ -136,14 +139,14 @@ shell commands deferred to `S4` is good practice. Say what each outcome would im
 
 #### Rules
 
-- The agent MAY modify the current scope's `PLAN.md` only. The file starts from the plan template,
-  with `# Plan — iteration <id>` above it, written when the iteration started. The agent MAY read
-  anything.
+- The agent MAY modify the current scope's `PLAN.md` only. The file starts from the plan template
+  with the heading `# Plan — iteration <id>`, written when the iteration started, above the plan
+  body. The agent MAY read anything.
 - The agent MUST NOT modify code or the spec.
 - The plan SHOULD define the quality gates the change must pass. A gate nothing states is a claim
   nobody checked.
-- `G4` is the agent's gate and no one else's. It slows the agent down and makes the agent think; it
-  is not a permission.
+- `G4` is the agent's gate and no one else's. The gate slows the agent down and makes the agent
+  think; the gate is not a permission.
 
 | event | gate | effect |
 |---|---|---|
@@ -175,8 +178,9 @@ not run. Run the tests before leaving `S4`.
   **Why:** the plan exists to prevent scope creep in the first place.
 - The agent SHOULD pass every quality gate the plan names before moving to `S6`. A gate left
   unrun is work reported as done.
-- The agent SHOULD move to `S3` when the plan cannot be followed or is invalidated by a new
-  finding, because the plan is what needs fixing then.
+- The agent SHOULD move to `S3` when the plan cannot be followed or a new finding invalidates the
+  plan.
+  The plan is what needs fixing then.
 
 | event | gate | effect |
 |---|---|---|
@@ -203,7 +207,7 @@ or a cosmetic bug. The human still decides what is small.
 cosmetic issue. Neither changes ownership: the pass keeps the iteration it arrived with, or arrives
 without one.
 
-**With an iteration** — a small fix inside the scope's still-open iteration: leaving `S1` or `S6`
+**With an iteration** — a small fix inside the scope's still-open iteration. Leaving `S1` or `S6`
 while that iteration is open keeps its id and plan. **Without one** — no iteration, no id, no plan:
 leaving `S1` before an iteration opens, and leaving `S6` inside a quick pass.
 
@@ -213,8 +217,8 @@ to the human.
 
 #### Rules
 
-- The agent MAY chat and read the repo. A quick pass starts no iteration, so it blocks nobody and
-  is blocked by nobody.
+- The agent MAY chat and read the repo. A quick pass starts no iteration, so a quick pass blocks
+  nobody and is blocked by nobody.
 - The agent MUST NOT modify any file. A quick pass produces no artifact: no spec, no plan.
 
 | event | gate | effect |
@@ -260,7 +264,7 @@ the case where everything passes and the behaviour is still wrong. Chat stays av
 #### Context
 
 **Purpose** — Have the human reflect on the iteration — on what was built and on how the workflow
-felt — before moving on. The notes are the human's own; nothing reads them.
+felt — before moving on. The notes are the human's own; nothing reads the notes.
 
 **Owner** — Human. No chat: the state takes a decision, not a message.
 
@@ -272,7 +276,7 @@ stays until the next iteration starts.
 
 #### Rules
 
-- The agent MUST NOT act here: it modifies no file, and it is asked nothing.
+- The agent MUST NOT act here and modifies no file. `S7` asks the agent nothing.
 - The iteration ends on entering `S7`. 
 - `S7` takes no message: the two `G8` events are the whole input.
 
@@ -311,8 +315,9 @@ the next restart.
 
 - The agent MAY modify anything inside `workflow/`, and run any shell command or use any tool the
   session has.
-- The agent MUST NOT permanently add a tool to the session: a tool added in `S8` MUST be removed
+- The agent SHOULD NOT leave a tool behind: the agent removes a tool that the agent added in `S8`
   again when the session leaves.
+  *Why:* a tool left behind changes what the next session can do.
 - The agent SHOULD NOT touch the project outside `workflow/`: `S8` fixes the implementation, not the
   project.
 - No event moves the session out of `S8`: the state has no exit, so it has no transition table. A
@@ -355,9 +360,8 @@ A blocked session owns no iteration, so it has no id of its own and is not part 
 #### Rules
 
 - A session that wants to start an iteration another session owns starts none until the holder
-  lets go.
-- The workflow tells human and agent, and refuses `human: proceed`, naming the holder, the state
-  of the holder and the id.
+  lets go. A session is blocked only in `S1`.
+- The workflow refuses `human: proceed`, naming the holder, the state of the holder and the id.
 - Two sessions holding an iteration in one scope MUST put the workflow into repair mode.
 - When the holder is in `S6`, the refusal becomes a choice instead: switch to the holder's session,
   or close that iteration and continue. Choosing neither changes nothing.

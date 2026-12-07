@@ -24,8 +24,8 @@ The two documents hold different content:
   so the findings stay readable beside the work that produced them.
 - **`S4` measures and does not build the change.** Measurement, scripts, probes and throwaway
   prototypes are the work, and the data on disk is not a feature.
-- **`S6` reviews the results.** The human tests whether the answers are there and whether they are
-  trustworthy.
+- **`S6` reviews the results.** The human tests whether the answers are there and whether the
+  answers are trustworthy.
 
 ## The spec file
 

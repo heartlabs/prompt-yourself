@@ -3,8 +3,8 @@
 ## Context
 
 The machine is in `workflow.md` and what a host must provide is in `harness.md`. This file is the pi
-implementation: the slash commands and the key, the dialogs, the message types, the tools pi provides,
-the badge, the modes, and the switch.
+implementation: the slash commands and the key, the dialogs and the message types. It also covers the
+tools pi provides, the badge, the modes and the switch.
 
 *See also:* [Workflow](./workflow.md)
 
@@ -53,8 +53,8 @@ The instrument fires the event, and the event is in `workflow.md`:
 - `/proceed` has a shortkey: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered beside it as the
   fallback.
 - The key has the same effect as typing `/proceed` without arguments.
-- The text in the input is sent as a user message immediately after the state change, so the human
-  can answer and move the machine in the same turn.
+- The text in the input is sent as a user message immediately after the state change.
+- The human can therefore answer and move the machine in the same turn.
 - When the state does not move, the text stays in the input untouched.
 - The text also stays when the destination has chat disabled, which is `S6` → `S7`.
 - An empty or whitespace-only input sends no user message, and is identical to typing `/proceed`.
@@ -87,8 +87,8 @@ The instrument fires the event, and the event is in `workflow.md`:
 - Repair mode and a block by another session are errors. Being blocked is colour only, with no
   marker character.
 - The badge costs no extra line.
-- A session that owns no iteration **in the current scope** is in a quick pass while in `S4`–`S6`,
-  and the badge says so: `S4 (IMPLEMENT · NO ITERATION)`.
+- A session that owns no iteration **in the current scope** is in a quick pass while in `S4`–`S6`.
+- The badge says so: `S4 (IMPLEMENT · NO ITERATION)`.
 - The badge announces the absence in text rather than in another colour. Outside `S4`–`S6` having no
   iteration is normal and unmarked.
 - The badge shows the current scope's state. The workflow scope is marked in words:
@@ -123,7 +123,7 @@ The instrument fires the event, and the event is in `workflow.md`:
   persisted. `/reload` brings the workflow back, and removing `.pi/settings.json` turns the workflow
   off for good.
 - While the workflow is off, `/workflow enable` is the only instrument that acts, and the rest are
-  answered with an error. `/workflow` with no argument says that the workflow is off.
+  answered with an error.
 - Being off means inert, not skipped: nothing starts and nothing ends an iteration.
 - `/workflow disable` answers in `S8`, and it is the way out of a repair mode that is broken.
 - Resilience comes from abstaining from the switch, and from repair mode catching what the plugin

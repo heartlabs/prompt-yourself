@@ -2,9 +2,10 @@
 
 ## Context
 
-The machine is in `workflow.md`. This file is what a host must provide to run the machine: the state
-the agent reads, the record that keeps two sessions apart, the tools each state leaves the agent, the
-line every state change announces, and the mode the host enters when it cannot explain what it sees.
+The machine is in `workflow.md`. This file is what a host must provide to run the machine. The host
+injects the state the agent reads, and keeps the record that holds two sessions apart. The host gates
+the tools of each state and announces every state change. The host also enters a mode when it cannot
+explain what it sees.
 
 Nothing here relies on a pi feature. The harness's own tools carry the same two names in every
 implementation. The tools a host already provides stay with the host. A sentence that needs a host's
@@ -24,7 +25,7 @@ that exists while no iteration is open.
 
 ### Rules
 
-- The harness MUST write the record when an iteration starts and clear the record when the iteration
+- The harness writes the record when an iteration starts, and clears the record when the iteration
   ends.
 - Nothing else clears the record: exit, crash, kill, turning the workflow off and a scope switch all
   leave the iteration frozen rather than freed.
@@ -32,8 +33,7 @@ that exists while no iteration is open.
   another session can switch to it.
 - The owning session writes the record; every session in the scope reads the record.
 - One record exists per scope. `artifacts.md` holds the name and the path.
-- A session's own state lives in the harness's session record, one state per scope, and the harness
-  keeps no file of its own for it.
+- A session's own state lives in the harness's session record, one state per scope.
 - A session closed from another session leaves a `closed` tombstone in the record of the scope where
   the closing happened.
 
@@ -56,18 +56,19 @@ that exists while no iteration is open.
 
 ### Rules
 
-- The agent MUST know the current state, and what that state allows, for every model request: the
-  harness injects a dedicated section into the model context.
+- The harness injects a dedicated section into the model context for every model request.
+- The section tells the agent the current state and what that state allows.
 - Where the record is this session's, the state the record holds is the truth for that scope.
 - Where the record belongs to another session, the session's remembered state is the truth. Killing
   the terminal in `S3` and resuming later continues in `S3`.
 - The section names the current scope, its root, the artifact paths of the current state, and the
   other scope with its state and iteration.
-- A read-only report of the truth exists in every state and in repair mode. The report is the
-  `workflow_state` tool, and the tool names the state, the scope, the open iteration's id, its
-  purpose, the permissions, the events that are valid and the owner, one line per scope.
-- While the workflow is off the report names the scope and the state the session would resume in,
-  and nothing else.
+- A read-only report of the truth exists in every state and in repair mode, as the `workflow_state`
+  tool.
+- The report names the state, the scope, the open iteration's id and its purpose, one line per scope.
+- The report also names the permissions, the valid events and the owner.
+- While the machine is not governing the session, the report says so and names the scope and the
+  state the session would resume in.
 - When anything looks inconsistent, the report is how the agent finds out what is true.
 
 ## The transition message
@@ -114,8 +115,8 @@ needs a command that only reads.
 - The agent names the exact shell command, what the command does, and why the command cannot modify
   anything out of scope. The human approves or denies the request, and the command runs only after an
   approval.
-- The agent SHOULD use the request only for what the read-only tools cannot give: a package install, a
-  network request, the state of running processes.
+- The agent SHOULD use the request only for what the read-only tools cannot give. Examples are a
+  package install, a network request and the state of running processes.
   *Why:* the human has to understand the command before approving, and the agent cannot progress
   until the human decides.
 - The agent SHOULD NOT use the request to write files: writing is what the gate exists to prevent.
@@ -129,21 +130,22 @@ needs a command that only reads.
 - When the harness cannot explain what it sees, the harness enters repair mode.
 - The conditions are a session in `S2` or `S3` while that scope's record names another session, and a
   record naming `S7` or `S8`.
-- The conditions also are an archive plan that already exists when a plan would move there, and a
-  failing plan move or a failing template write.
+- The conditions also are an archive plan that already exists when a plan would move there.
+- The conditions also include a failing plan move or a failing template write.
 - The harness guesses around none of these conditions.
 - A missing record is not a bug: see A lost record.
-- The human has an entry that needs no condition, because the human wants repair mode precisely when
-  the harness does not notice that something is wrong. The mode is the same, with the same `S8`
-  permissions, no record written and the same exit; only the reason differs.
+- The human has an entry that needs no condition.
+- The human wants repair mode precisely when the harness does not notice that something is wrong.
+- The mode is the same, with the same `S8` permissions, no record written and the same exit. Only the
+  reason differs.
 - The harness enters repair mode in the session that sees the inconsistency, and locks that session to
   `S8`.
-- The harness suspends record writing, and every event is rejected.
 - Other sessions are not told and keep running. Repair mode is memory-only, because a project-wide
   lock would need a durable marker that could lock everyone out.
-- Repair mode is per session, not per scope: the harness judges repair mode on whatever the session
-  holds in either scope, and leaves both scopes' recorded states untouched. After the restart the
-  session resumes in the scope that is current, in the state each scope holds.
+- Repair mode is per session, not per scope.
+- The harness judges repair mode on whatever the session holds in either scope.
+- The harness leaves both scopes' recorded states untouched. After the restart the session resumes in
+  the scope that is current, in the state each scope holds.
 - The mode exists only in the running process. A restart clears repair mode, which makes a fix take
   effect. If the inconsistency survives, the mode returns.
 - The harness notifies the human with the record's path, and never deletes the record.

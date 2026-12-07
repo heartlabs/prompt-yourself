@@ -25,11 +25,10 @@ scope adds or changes.
 
 ## What a scope owns
 
-- **One iteration at a time** — one record, one id, one plan, one ending. A session MAY hold an open
-  iteration in each scope at the same time. `S4` in the project scope beside `S3` in the workflow
-  scope is a legal pair.
-- **Blocking** — a session is blocked only in `S1`, and only in the scope whose iteration another
-  session holds. The other scope stays free, and the notification names the scope.
+- **One iteration at a time** per scope. A session MAY hold an open iteration in each scope at the
+  same time. `S4` in the project scope beside `S3` in the workflow scope is a legal pair.
+- **Blocking** happens in one scope only: the other scope stays free, and the notification names the
+  scope.
 
 ## Switching
 
@@ -60,10 +59,10 @@ nothing else:
 
 ## The scope boundary
 
-- `workflow/` belongs to the workflow scope. The project scope MUST NOT edit it, `S4` included:
+- `workflow/` belongs to the workflow scope. The project scope SHOULD NOT edit it, `S4` included:
   the boundary between the two tracks is what the second scope is for.
-- This holds for the edit tools. `S4` and `S8` have free shell access, so the boundary is a rule,
-  not a sandbox.
+  *Why:* nothing enforces the boundary. `S4` and `S8` have free shell access, so the boundary is a
+  rule, not a sandbox.
 
 ## Records
 

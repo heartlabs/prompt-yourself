@@ -6,29 +6,29 @@ rules obey. This file holds no project-specific content, so it applies to any pr
 itself.
 
 ## Context
-In agentic coding the human needs to unambiguously tell the agent what they care about and what they want to achieve exactly. At the same time they want the agent to be able to make most decisions on their own so the agent can be as useful as possible. 
+In agentic coding the human needs to unambiguously tell the agent what they care about and what they want to achieve exactly. At the same time they want the agent to make most decisions on its own, and to be as useful as possible.
 
 Common failure modes are
 - Agent misunderstanding the human
 - Agent overeagerly implementing more than being asked for
-- Agent interpreting their own unreviewed past decisions as current hard requirements
+- Agent interpreting its own unreviewed past decisions as current hard requirements
 - Agent forgetting about previous requirements and introducing a regression
 - Human forgetting about their past decisions or requirements
 
-When the specification of a project is just agent generated code, tests and code comments, drift is inevitable. Also writing a spec naively without a process around it and without a clear structure and grammar makes it hard to impossible to make sure it is all complete, relevant and maintainable. 
+When the specification of a project is just agent generated code, tests and code comments, drift is inevitable. Also writing a spec naively, without a process and without structure, makes it hard to keep the spec complete, relevant and maintainable. 
 
-This format aims to introduce a spec format where both agent and human can easily find, maintain and define requirements and the right balance between under- and overspecifying - or rather specifying the **right** things becomes easy: the spec is complete about obligations and silent about everything else.
+This format aims to introduce a spec format where both agent and human can easily find, maintain and define requirements. It aims at the right balance between under- and overspecifying: specifying the **right** things becomes easy. The spec is complete about obligations and silent about everything else.
 
 ## What a spec is
 
 - A spec is the complete and single source of truth for the requirements and expectations of the current state of the project.
-- A spec states what is true when the work is done, never how to build it.
+- A spec states what is true when the work is done, never how to build what the spec describes.
 - A spec records each decision the human took, and the reason for it, so the decision can be
   looked up later.
 - The agent edits a spec only for a change the human explicitly requested. A spec does not record
   a decision the human is indifferent to. 
   **Why:** Common failure mode: the agent proposed A, B and C with a suggestion,
-  and the human answered "OK", approving this as an accepted but not the only solution. Locking in this unimportant decision in the spec may block the right path forward in the future.
+  and the human answered "OK". That approves one possibility, not the only one. Locking in this unimportant decision in the spec may block the right path forward in the future.
 - Anything a spec does not state is not a requirement, and the agent MAY change it at will. The
   agent SHOULD report, in the same turn, a change that alters behaviour. 
   **Why:** Unreported, the human finds
@@ -53,7 +53,7 @@ A keyword carries its meaning only in capitals, and lowercase carries none. A sp
 - `MUST NOT` — a prohibition the system enforces: the agent cannot work around it.
 - `SHOULD` — a requirement nothing enforces.
 - `SHOULD NOT` — a prohibition nothing enforces, and as binding as a `MUST NOT`. The agent can
-  break one only with the human's permission, never on its own.
+  break one only with the human's permission.
 - `MAY` — a permission, and nothing else: never a capability, never a suggestion.
 
 The test for `MUST` and `MUST NOT`: the system refuses the action, or refuses the next transition.
@@ -64,7 +64,7 @@ In an agentic system, `MUST` and `MUST NOT` would be enforced by the harness, wh
 
 ## Rules
 
-The following rules may be cited with their numbers later on. They are split in different sections. Each section details implicitly or explicitly where the rules apply.
+The following rules may be cited with their numbers later on. The rules are split in different sections. Each section details implicitly or explicitly where the rules apply.
 
 ### General
 
@@ -127,8 +127,8 @@ These rules bind both requirement- and non-requirement sections:
 14. One rule per sentence.
 15. Active voice, with the acting subject named: "the server closes the socket", not "the socket
     is closed".
-16. No pronoun for a load-bearing noun: repeat the noun. A demonstrative, an expletive or a
-    possessive whose referent is not load-bearing MAY stay.
+16. No pronoun whose noun is outside the sentence: repeat the noun. A demonstrative, an expletive
+    or a possessive whose noun is in the same sentence MAY stay.
 17. The condition comes first, the action second.
 18. A fact has one home in the spec set, and one file owns it. A fact stated twice, in one file or
     across two, is a defect. Two rules that contradict each other are a defect. 

@@ -1,8 +1,8 @@
 # The workflow plugin: specifications
 
 The plugin in `../src` implements the workflow an agent follows in this repository. This folder
-holds the complete spec for the plugin, in three layers: the machine, what a host must provide to run
-the machine, and what the pi implementation does with it.
+holds the complete spec for the plugin. The spec has three layers: the machine, what a host must
+provide to run it, and the pi implementation.
 
 If you are new here, start with the table below.
 
@@ -27,9 +27,9 @@ The table names the files to start with, not every file in the folder.
 | `workflow-scopes.md` | The scope model. |
 | `spike-iterations.md` | The spike pattern. |
 
-Where a sentence belongs is decided by one question, asked in this order: does the sentence need a
-host at all; does the sentence still hold with the host's name removed; does the sentence need the
-host's nouns.
+Where a sentence belongs is decided by one question, asked in this order. Does the sentence need a
+host at all? Does the sentence still hold with the host's name removed? Does the sentence need the
+host's nouns?
 
 ## Reachability
 
