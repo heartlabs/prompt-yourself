@@ -57,17 +57,27 @@ Below table specifies which trigger can be used to fire one of the events descri
 - The human can therefore answer and move the machine in the same turn.
 - When the state does not move, the text stays in the input untouched.
 - The text also stays when the destination has chat disabled.
-- An empty or whitespace-only input sends no user message, and is identical to typing `/proceed`.
+- An empty or whitespace-only input sends no user message.
 
-## Message types
+## The switch
+
+### Context
+
+In situations where the workflow might get in the way of the human, we want a quick way to turn it
+off and on again.
 
 ### Rules
 
-- The transition message is a displayed custom message, not a user message.
-- A user message is only ever text the human typed and submitted, exactly as written, with nothing
-  added.
-- Everything the plugin says is a displayed custom message. The one exception is the input text the
-  key sends.
+- `/workflow disable` turns every feature of the plugin off, so that pi behaves as if the plugin was
+  not installed. The agent gets back exactly the tools the human configured.
+- `/workflow enable` turns the workflow back on.
+- The switch does nothing else: both plans, the records and the session's states are left exactly as
+  they are.
+- The switch affects only the pi instance where the human uses it, and nothing about the switch is
+  persisted. `/reload` brings the workflow back.
+- While the workflow is off, `/workflow enable` is the only workflow command that acts. The rest are
+  answered with an error.
+- The plugin never disables itself.
 
 ## The tools pi provides
 
@@ -76,6 +86,15 @@ Below table specifies which trigger can be used to fire one of the events descri
 - The read-only tools `grep`, `find` and `ls` are active wherever `bash_approved` is available.
 - A read-only tool the human configured stays the human's. The plugin does not take the tool away
   where the shell is free.
+
+## Message types
+
+### Rules
+
+- A user message is only ever text the human typed and submitted, exactly as written, with nothing
+  added.
+- Everything the plugin says is a displayed custom message, the transition message included. The one
+  exception is the input text the key sends.
 
 ## Pi UX
 
@@ -104,21 +123,3 @@ Below table specifies which trigger can be used to fire one of the events descri
 - `PI_WORKFLOW=1` turns the workflow on for that invocation, and the gates that need a keypress
   still cannot be passed.
 - `rpc` has dialogs, so the workflow governs there as usual.
-
-## The switch
-### Context
-In situations where the workflow might get in the way of the human, we want a quick way to turn it
-off and on again.
-
-### Rules
-
-- `/workflow disable` turns every feature of the plugin off, so that pi behaves as if the plugin was
-  not installed. The agent gets back exactly the tools the human configured.
-- `/workflow enable` turns the workflow back on.
-- The switch does nothing else: both plans, the records and the session's states are left exactly as
-  they are.
-- The switch affects only the pi instance where the human uses it, and nothing about the switch is
-  persisted. `/reload` brings the workflow back.
-- While the workflow is off, `/workflow enable` is the only workflow command that acts. The rest are
-  answered with an error.
-- The plugin never disables itself.

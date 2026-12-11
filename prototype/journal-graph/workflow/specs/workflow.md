@@ -52,8 +52,6 @@ quick pass that ends comes back here.
 
 **Owner** — Both. The agent asks and reports; the human moves the machine.
 
-**Entered from** — `S3` through `G4`, `S7` through `G8`, a scope switch, and `human: abandon`.
-
 **Guidelines** — ask, do not guess. Restate the intent and name the assumptions behind the
 restatement. Keep asking until the requirement is unambiguous, then say so.
 
@@ -87,8 +85,6 @@ details can be decided.
 
 **Owner** — Agent.
 
-**Entered from** — `G2`, once the human agrees the requirement is clear.
-
 **Guidelines** — write only what was agreed in `S1`; no new scope, no solution design, no hedging.
 Ask rather than invent a decision.
 
@@ -98,7 +94,6 @@ Ask rather than invent a decision.
   read anything.
 - The agent MUST NOT delete a spec file, or touch a file outside `specs/`.
 - The agent complies with every requirement of the spec of specs for every edit.
-- The agent answers a message that questions the wording with an edit in place, not with a reply.
 - The human MAY edit a spec file by hand: the spec is the only artifact that the human and the
   agent both write. The agent SHOULD check for a hand edit at the start of every turn. A missed edit
   means the agent works from a stale spec.
@@ -121,9 +116,6 @@ focused on the spec changes and on nothing else, at the quality the spec asks fo
 keeps it as context for a later iteration, if needed. The human does not read or review the plan.
 
 **Owner** — Agent.
-
-**Entered from** — `G3`, and `G5` when the plan could not be followed. A `G5` edge needs an
-iteration of the session's own, so it never happens in a quick pass started at `G0`.
 
 **Guidelines** — plan one iteration only, with steps that are concrete and verifiable. Verify the
 plan is unambiguous before leaving `S3`. Do not plan beyond the spec: a plan that needs more than
@@ -159,18 +151,17 @@ each outcome would implicate.
 
 **Owner** — Agent.
 
-**Entered from** — `G4`, once the plan is approved, and `G6` when a quick pass is allowed.
-
 **Guidelines** — follow the plan. When done, report what changed, how it was verified, and what was
-not run. Run the tests before leaving `S4`.
+not run.
 
 #### Rules
 
-- The agent MAY edit any file under the current scope's root, run shell commands and run tests.
+- The agent MAY edit any file under the current scope's root outside the other scope's root, run
+  shell commands and run tests.
 - The agent SHOULD NOT change the spec, or add or clean up what the plan does not contain. 
   **Why:** the plan exists to prevent scope creep in the first place.
-- The agent SHOULD pass every quality gate the plan names before moving to `S6`. A gate left
-  unrun is work reported as done.
+- The agent SHOULD run the tests and pass every quality gate the plan names before moving to `S6`.
+  A gate left unrun is work reported as done.
 - The agent SHOULD move to `S3` when the plan cannot be followed or a new finding invalidates the
   plan.
   The plan is what needs fixing then.
@@ -192,12 +183,9 @@ not run. Run the tests before leaving `S4`.
 #### Context
 
 **Purpose** — A quick pass for small fixes that do not change the spec: no ceremony for a typo
-or a cosmetic bug. The human still decides what is small.
+or a cosmetic bug.
 
 **Owner** — Both; only the human decides that a quick pass is allowed.
-
-**Entered from** — `S1` through `G0`, before a plan exists, or `S6` through `G7`, after a bug or a
-cosmetic issue.
 
 **Guidelines** — keep it a conversation. Confirm the change is small and agreed before
 implementation starts. If the change needs a spec or plan change, say so and hand the decision back
@@ -206,7 +194,7 @@ to the human.
 #### Rules
 
 - The agent MAY chat and read the repo. A quick pass blocks nobody and is blocked by nobody.
-- The agent MUST NOT modify any file. A quick pass produces no artifact: no spec, no plan.
+- The agent MUST NOT modify any file: a quick pass produces no artifact.
 
 | event | gate | effect |
 |---|---|---|
@@ -226,8 +214,6 @@ the case where everything passes and the behaviour is still wrong. Chat stays av
 
 **Owner** — Human.
 
-**Entered from** — `G5`, once the implementation is complete.
-
 **Guidelines** — wait. Be reachable and precise when asked, and do nothing until the human decides.
 
 #### Rules
@@ -235,7 +221,6 @@ the case where everything passes and the behaviour is still wrong. Chat stays av
 - The agent MAY answer questions, explain the change, point at where to look, and read code if
   asked.
 - The agent MUST NOT modify files, fix things proactively, or start new work.
-- The agent MAY advise how to scope the next iteration.
 
 | event | gate | effect |
 |---|---|---|
@@ -254,9 +239,6 @@ the case where everything passes and the behaviour is still wrong. Chat stays av
 felt — before moving on. The notes are the human's own; nothing reads the notes.
 
 **Owner** — Human. No chat: the state takes a decision, not a message.
-
-**Entered from** — `G7`, once the work works or a bigger change is wanted. An iteration that wrote a
-plan gets `> completed <date>` under its heading.
 
 **Guidelines** — stay out of the way; this is a reminder to the human, not a task for the agent.
 
@@ -286,9 +268,6 @@ to work: the failsafe.
 
 **Owner** — Both. A free session: chat and edits alternate freely.
 
-**Entered from** — repair mode only. A session that resumes with `S8` recorded returns to repair
-mode.
-
 **Iteration record** — none: repair mode writes no record and changes no scope's.
 
 **Guidelines** — find the bug, fix the bug, and say what the agent changed. The fix takes effect at
@@ -296,6 +275,7 @@ the next restart.
 
 #### Rules
 
+- Repair mode is the only entry.
 - The agent MAY modify anything inside `workflow/`, and run any shell command or use any tool the
   session has.
 - The agent SHOULD NOT leave a tool behind: the agent removes a tool that the agent added in `S8`
@@ -334,8 +314,10 @@ An iteration is what keeps two sessions out of each other's way.
 - Ending an iteration archives the plan of the iteration and allocates the next id of the
   scope.
 - `human: abandon` marks the plan `> abandoned <date>` before the session moves to `S1`.
+- Entering `S7` marks the plan of the iteration `> completed <date>`.
 - An iteration holds one id and belongs to one session: the session that started the iteration owns
   it.
+- The first iteration of a scope allocates its id when it starts.
 - An iteration holds at most one plan.
 - A quick pass is no iteration: it has no id and no plan.
 - A quick pass that starts inside an open iteration keeps that iteration's id and plan.
@@ -388,7 +370,8 @@ background. A switch makes the current scope inactive and the other scope curren
 ### The scope boundary
 
 - `workflow/` belongs to the workflow scope. The project scope SHOULD NOT edit it, `S4` included:
-  the boundary between the two tracks is what the second scope is for.
+  the boundary between the two tracks is what the second scope is for. `S8` is the exception: repair
+  works on the workflow.
   *Why:* nothing enforces the boundary. `S4` and `S8` have free shell access, so the boundary is a
   rule, not a sandbox.
 

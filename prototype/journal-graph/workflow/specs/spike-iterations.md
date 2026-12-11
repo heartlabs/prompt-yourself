@@ -2,7 +2,7 @@
 
 ## Context
 
-Some iterations are about experimentation and discovering requirements rather than defining and implementing them. They are called spike iterations. Spike iterations never change the specification within themselves. Their output is data and temporary artifacts that support decision making for future iterations. At the same time they follow all the rules and steps of a normal iteration, just extending them slightly.
+Some iterations are about experimentation and discovering requirements rather than defining and implementing them. They are called spike iterations. Spike iterations never change the specification within themselves. Their output is data and temporary artifacts that support decision making for future iterations.
 
 ## The pattern
 

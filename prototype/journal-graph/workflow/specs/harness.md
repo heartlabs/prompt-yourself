@@ -27,7 +27,6 @@ Two sessions must agree on who owns an iteration reliably between separate insta
 - One record exists per scope. `artifacts.md` holds the name and the path.
 - A session's own state lives in the harness's session record, one state per scope.
   **Why:** Not every state holds an iteration so iteration record alone is not sufficient.
-- If an iteration record is corrupt or accidentally deleted enter repair mode immediately.
 
 ## What the agent sees
 
@@ -40,6 +39,16 @@ Two sessions must agree on who owns an iteration reliably between separate insta
 - When in doubt, the agent can also retrieve the same information explicitly via the `workflow_state`
   tool.
 
+## Event input
+
+### Rules
+
+- While a turn runs, the harness ignores human events. The human sends such events after the agent
+  turn finished. This rule covers the workflow's state machine, not other input methods.
+- A human event that changes no state sends a notification to the user.
+- An agent event that changes no state returns the agent an error response on the tool call.
+- The error response states in detail what failed and why, and names suggested next steps.
+
 ## The transition message
 
 ### Rules
@@ -48,7 +57,6 @@ Two sessions must agree on who owns an iteration reliably between separate insta
 - The announcement is one line, and the line names the new state and what to do, or not to do,
   there.
 - The line enters the transcript and the model context.
-- While a turn runs, the harness ignores human events. The human sends such events after the agent turn finished. This rule talks about events as input for the workflow's state machine only, not about eventual other input methods of the harness.
 
 *See also:* [Artifacts](./artifacts.md)
 
@@ -60,10 +68,7 @@ Two sessions must agree on who owns an iteration reliably between separate insta
   context.
 - The harness sends a notification once, at the moment the condition appears, and not again while
   the condition holds.
-- A human event that changes no state sends a notification to the user.
 - An agent action never triggers a notification.
-- An agent event that changes no state returns the agent an error response on the tool call.
-- The error response states in detail what failed and why, and names suggested next steps.
 
 ## The write gate
 
@@ -97,6 +102,7 @@ needs a command that only reads.
   - a session in `S2` or `S3` while that scope's record names another session, and 
   - a record naming `S7` or `S8`.
   - an archive plan that already exists when a plan would move there.
+  - a corrupt or deleted iteration record.
   - a file system failure in writing the iteration record.
 - The harness provides a command so the human can enter repair mode anytime from any state.
 - The harness enters repair mode in the session that sees the inconsistency, and locks the current session temporarily to `S8`. The harness leaves both scopes' recorded states untouched. After a harness restart the session resumes in

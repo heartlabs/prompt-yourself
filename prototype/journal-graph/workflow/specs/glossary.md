@@ -30,7 +30,7 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | scope | Files and artifacts of the project an iteration works on. | [`workflow.md`](./workflow.md) |
 | scope root | The root directory of a scope. | [`workflow.md`](./workflow.md) |
 | scope switch | The move of one session to the other scope. | [`workflow.md`](./workflow.md) |
-| session | One pi conversation, identified by pi's session id. | [`pi-plugin.md`](./pi-plugin.md) |
+| session | One harness conversation. | [`pi-plugin.md`](./pi-plugin.md) |
 | session record | The harness's entry in the session store: one state per scope, and the scope that is current. TODO: that is pi-plugin not harness?| [`harness.md`](./harness.md) |
 | slash command | Text the human types that begins with `/`, handled by the plugin and never reaching the model. TODO: pi uses just "command" here - should we use that one as well?| [`pi-plugin.md`](./pi-plugin.md) |
 | spec | A document in the spec set. | [`spec.md`](./spec.md) |
