@@ -5,13 +5,13 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 
 | Term | Definition | Rules in |
 |---|---|---|
-| about section | A markdown section providing meta-information about a spec file. | [`spec.md`](./spec.md) rule 25 |
+| about section | A markdown section providing meta-information about a spec file. | [`spec.md`](./spec.md) rule 26 |
 | agent | An AI agent; pronoun: `it`. | [`workflow.md`](./workflow.md) |
 | archive | The folder that stores context from past iterations of a scope. | [`artifacts.md`](./artifacts.md) |
 | artifact | A file maintained by the workflow or the pi-plugin. | [`artifacts.md`](./artifacts.md) |
 | badge | UI element showing the current state to the human. | [`pi-plugin.md`](./pi-plugin.md) |
 | blocked session | A session that wants to start an iteration while another session still owns one. | [`workflow.md`](./workflow.md) |
-| context section | A markdown section providing outside context for a spec file. | [`spec.md`](./spec.md) rule 24 |
+| context section | A markdown section providing outside context for a spec file. | [`spec.md`](./spec.md) rule 25 |
 | event | The input for the workflow state machine to trigger state transitions. | [`workflow.md`](./workflow.md) |
 | gate | A decision point between two states that guards a state transition. | [`workflow.md`](./workflow.md) |
 | harness | The agent harness that enforces the workflow and controls the AI agent. | [`harness.md`](./harness.md) |
@@ -33,10 +33,10 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | slash command | Text the human types, beginning with `/`, that the plugin handles directly bypassing the agent. | [`pi-plugin.md`](./pi-plugin.md) |
 | spec | A document in the spec set. | [`spec.md`](./spec.md) |
 | spec set | The specs of one project, containing requirements and context. | [`spec.md`](./spec.md) |
-| spike iteration | An iteration with the purpose of gaining information to help making a decision, not creating or maintaining a feature. | [`spike-iterations.md`](./spike-iterations.md) |
+| spike iteration | An iteration with the purpose of gaining information to help make a decision, not creating or maintaining a feature. | [`spike-iterations.md`](./spike-iterations.md) |
 | state | One of the positions of the workflow's state machine. | [`workflow.md`](./workflow.md) |
 | state section | The part of the model context that keeps the agent aware of the current state and scope and how to act within them. | [`harness.md`](./harness.md) |
 | transition message | The one line an accepted event writes to announce the new state. | [`harness.md`](./harness.md) |
 | turn | One run of the agent, from the user message that starts the turn to the last output of the turn. | — |
-| why-line | One line labelled `*Why:*`, giving context about the requirement above it. | [`spec.md`](./spec.md) rule 23 |
+| why-line | One line labelled `*Why:*`, giving context about the requirement above it. | [`spec.md`](./spec.md) rule 24 |
 | workflow | The machine of states, gates and scopes that governs one project. | [`workflow.md`](./workflow.md) |

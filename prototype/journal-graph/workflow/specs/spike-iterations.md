@@ -43,11 +43,12 @@ The differences:
 
 ## The scratch folder
 
-The agent MAY write throwaway code in the folder.
+The scope holds one scratch folder for throwaway code, named in `artifacts.md`.
 
+- The agent MAY write throwaway code in the scratch folder.
 - The agent SHOULD NOT pick another folder name: a scope holds one iteration at a time, and a fixed
   name keeps cleanup unambiguous.
-- The agent SHOULD create a `.gitignore` in the folder that ignores the folder's contents.
+- The agent SHOULD create a `.gitignore` in the scratch folder that ignores the folder's contents.
   *Why:* a scratch file that slips into a commit outlives the iteration it was thrown away with.
 - The harness deletes all the folder's contents when the iteration ends. A scope switch keeps the
   folder, because the resume has to find the workbench. A missing folder is not an error.

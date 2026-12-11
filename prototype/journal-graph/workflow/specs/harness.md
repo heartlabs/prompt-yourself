@@ -33,8 +33,7 @@ the device it runs on.
 - The harness injects a dedicated section, the state section, into the model context for every model request.
 - The section tells the agent the current state, what that state allows and when to move to the next
   state.
-- The section names the current scope, its root and the
-  other scope with its state and iteration.
+- The section names the current scope, its root and the other scope with its state and iteration.
 - The agent MAY retrieve the same information explicitly via the `workflow_state` tool.
 
 ## Event input
@@ -53,8 +52,8 @@ the device it runs on.
 
 - The harness announces the new state to the human and to the agent for every accepted event that
   changes state.
-- The announcement is one line, and the line names the new state and what to do, or not to do,
-  there.
+- The announcement is the transition message: one line, naming the new state and what to do, or not
+  to do, there.
 - The line enters the transcript and the model context.
 
 *See also:* [Artifacts](./artifacts.md)

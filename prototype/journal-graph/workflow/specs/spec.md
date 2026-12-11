@@ -38,7 +38,7 @@ This format lets both agent and human find, maintain and define requirements. It
 
 ### About
 Five keywords. Four come from BCP 14 (RFC 2119 and RFC 8174) with their standard meanings; the
-fifth departs from them. 
+fifth departs from them.
 
 Note: `SHOULD NOT` departs from BCP 14, which licenses deviation at the agent's discretion. Here it does
 the reverse: the agent holds no discretion, the human holds the exception. `REQUIRED`, `SHALL` and
@@ -66,8 +66,8 @@ The following rules may be cited with their numbers later on. The rules are spli
 
 ### General
 
-1. Every file of a spec set is transitively reachable from its README.md by relative links. A link to a file
-   that does not exist is a defect.
+1. Every file of a spec set is transitively reachable from its README.md by relative links. A link
+   to a file that does not exist is a defect.
 2. A spec set has three reference files and no more.
   - README.md is what a reader reads first: it
    says what the set is for and where each part begins.
@@ -78,7 +78,10 @@ The following rules may be cited with their numbers later on. The rules are spli
 3. Every load-bearing term is defined once, in the glossary. A new load-bearing term is added to the glossary in the same edit that introduces it.
   **Why:** A single ubiquitous language keeps the spec disciplined and makes each term easy to look up.
 4. A spec that uses a term in another sense is a defect. No synonym stands in for a term.
-5. Verbs and adjectives used with such terms are defined in the spec file that defines the term in detail. If the definition is trivial, the first mention of the verb or adjective counts as definition. No synonym may exist for the same action or property, and one word may not carry two meanings.
+5. A verb or an adjective names an action or a property of a load-bearing term. The spec defines it
+   in the file whose rules use it, at its first mention. A trivial meaning needs no separate
+   sentence: the first mention is the definition. No synonym may exist for the same action or
+   property, and one word may not carry two meanings.
   **Why:** For example, a spec that mentions "deleting" a file and "removing" a file reads as if the
   two differ, where file is a load-bearing term. The spec becomes ambiguous. The same holds for
   adjectives: a "blank" file or an "empty" file.
@@ -137,18 +140,19 @@ These rules bind both requirement- and non-requirement sections:
 19. Every event the spec covers states its outcome: accepted, ignored or rejected. Silence about
     one is a defect.
 20. No implementation noun in a rule: no framework name, no function name, no table name.
-21. Bold only for a defined term, a label and `*Why:*`. Present tense only.
-22. Every requirement SHOULD have a test in the codebase that names the requirement in a code
+21. Bold only for a defined term, a label and `*Why:*`.
+22. Present tense only.
+23. Every requirement SHOULD have a test in the codebase that names the requirement in a code
     comment.
     *Why:* A test per requirement, rather than per implementation detail, keeps the codebase from
     drifting from the spec. Such a test found later names what it tests.
 
 #### Non-requirement sections
 
-23. A why-line is one line, labelled `*Why:*`, placed after the rule it explains, and never
+24. A why-line is one line, labelled `*Why:*`, placed after the rule it explains, and never
     load-bearing.
-24. A section headed `Context` holds what the reader needs to know about the subject beyond the
+25. A section headed `Context` holds what the reader needs to know about the subject beyond the
     rules: the problem, the constraints, the reasons. A sentence there never states or implies a
     requirement.
-25. A section headed `About` holds how to read the file or the section, and states no requirement
+26. A section headed `About` holds how to read the file or the section, and states no requirement
     either.

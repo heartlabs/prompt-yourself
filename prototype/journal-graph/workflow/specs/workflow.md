@@ -12,7 +12,7 @@ The workflow exists for two problems:
    on what the intent still is.
 2. **The agent's bounds.** Any coding agent has a common failure mode: it starts working on work
    that is not ready, or that nobody asked for. The gates make it clear what is expected in a given
-   phase and write tools are disabled in brainstorming or specification phases.
+   phase, and write tools are disabled in brainstorming and specification phases.
 
 The machine runs in one of two scopes, `project` or `workflow`. This file states the machine and the
 two scopes it runs in.
@@ -105,8 +105,9 @@ details can be decided.
 - The agent SHOULD NOT state how the code does it.
   *Why:* how the code works is the plan's to decide, and the spec outlives the code.
 - The human MAY edit a spec file by hand: the spec is the only artifact that the human and the
-  agent both write. The agent SHOULD check for a hand edit at the start of every turn. A missed edit
-  means the agent works from a stale spec.
+  agent both write.
+- The agent SHOULD check for a hand edit at the start of every turn.
+  *Why:* a missed edit means the agent works from a stale spec.
 
 | event | gate | effect |
 |---|---|---|
@@ -218,14 +219,15 @@ or a cosmetic bug.
 **Rejection reasons**
 
 - `human: quick pass`: the session is already in a quick pass.
-- any agent event: a quick pass has no plan to work through.
+- any agent event: only the human moves a quick pass.
 
 ### S6 TEST
 
 #### Context
 
 **Purpose** — Make the human look at the result instead of trusting the agent's tests. This catches
-the case where everything passes and the behaviour is still wrong. Chat stays available, so the human can ask how to test what was built.
+the case where everything passes and the behaviour is still wrong. Chat stays available, so the
+human can ask how to test what was built.
 
 **Owner** — Human.
 
@@ -264,9 +266,9 @@ felt — before moving on. The notes are the human's own; nothing reads the note
 
 **Rejection reasons**
 
-- a dismissal: nothing is chosen, and the session stays in `S7`.
+- dismissing the selector: nothing is chosen, and the session stays in `S7`.
 - `human: proceed`: it moves nothing, and `S7` offers the decision again.
-- `human: quick pass` and any agent event: there is no free-text way out.
+- `human: quick pass` and any agent event: neither is an edge out of `S7`.
 
 ### S8 REPAIR
 
@@ -281,7 +283,7 @@ to work: the failsafe.
 
 #### Rules
 
-- Repair mode is the only entry.
+- The harness enters `S8` through repair mode only.
 - The agent MAY modify anything inside `workflow/`, and run any shell command or use any tool the
   session has.
 - The agent SHOULD NOT leave a tool behind: the agent removes a tool that it added once the session

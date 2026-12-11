@@ -38,7 +38,10 @@ The table below names the trigger that fires each event of the workflow.
 
 ### The `S7` selector
 
-- The selector offers two choices: `human: work on the workflow` and `human: back to aligning`.
+- In `S7` the selector offers the state's only transition, `human: back to aligning`, beside a
+  switch to the other scope.
+- The scope switch is not a transition: it changes which scope is current and leaves the state of both
+  scopes as it is.
 - The selector owns the input while it is open, so chat is unavailable rather than discouraged.
 - A dismissed selector reopens on the next typed input, which the selector swallows.
 
@@ -100,9 +103,10 @@ off and on again.
   terminal edge, just below the input.
 - The badge shows the state's name, which `workflow.md` states, in parentheses after the number:
   `S1 (ALIGN)`.
-- The name is bold and colour-coded: accent in `S1`–`S3` and `S5`, success in `S4`, warning at `S6`.
-- Repair mode and a blocked session are errors. A blocked session is colour only, with no marker
-  character.
+- The name is bold and colour-coded, and the colours differ between the states so that the current
+  state pops out.
+- Repair mode and a blocked session are errors and take their own colour. A blocked session is colour
+  only, with no marker character.
 - The badge costs no extra line.
 - The badge shows the current scope's state. The workflow scope is marked in words:
   `S3 (PLAN · WORKFLOW)`.
