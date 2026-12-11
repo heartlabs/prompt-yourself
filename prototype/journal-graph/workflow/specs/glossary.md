@@ -17,7 +17,6 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | harness | The agent harness that enforces the workflow and controls the AI agent. | [`harness.md`](./harness.md) |
 | human | The user of the workflow and harness; pronoun: `they`. | [`workflow.md`](./workflow.md) |
 | iteration | A run of work from specification to either completion or abandonment. | [`workflow.md`](./workflow.md) |
-| iteration record | The record used as a persistent synchronization mechanism for iterations between harness instances and sessions. | [`harness.md`](./harness.md) |
 | non-requirement section | A section in a requirement spec file that contains no requirements by itself but rather useful context. | [`spec.md`](./spec.md) rule 8 |
 | notification | A UI message the harness shows the human, invisible for the agent. | [`harness.md`](./harness.md) |
 | plan | Agent written document outlining scope and details of an iteration's implementation tasks. | [`workflow.md`](./workflow.md) |
@@ -31,7 +30,6 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | scope root | The root directory of a scope. | [`workflow.md`](./workflow.md) |
 | scope switch | The move of one session to the other scope. | [`workflow.md`](./workflow.md) |
 | session | One harness conversation. | [`pi-plugin.md`](./pi-plugin.md) |
-| session record | The harness's entry in the session store: one state per scope, and the scope that is current. TODO: that is pi-plugin not harness?| [`harness.md`](./harness.md) |
 | slash command | Text the human types that begins with `/`, handled by the plugin and never reaching the model. TODO: pi uses just "command" here - should we use that one as well?| [`pi-plugin.md`](./pi-plugin.md) |
 | spec | A document in the spec set. | [`spec.md`](./spec.md) |
 | spec set | The specs of one project, containing requirements and context. | [`spec.md`](./spec.md) |

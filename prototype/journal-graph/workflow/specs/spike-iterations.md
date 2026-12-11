@@ -18,8 +18,6 @@ The differences:
 
 ## The spec file
 
-- The human supplies the topic; the harness fixes the suffix. A spike spec is the only spec whose
-  name ends in `-spike.md`.
 - The file opens with this banner, so that an agent that stumbles into the file reads it correctly:
 
 > **Not a specification.** This file states what the human expects to learn from a spike iteration.

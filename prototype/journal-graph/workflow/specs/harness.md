@@ -4,35 +4,33 @@
 
 The (agent) harness is the instance that controls the agent and enforces and supports the workflow. This spec file serves as the layer between the abstract workflow definition and its concrete implementation as a pi plugin to help separating the concerns of the specification cleanly and not leaking pi's API and its specific terms throughout the whole spec. It also keeps the door open for future implementations for other coding agents.
 
-This file does not contain any reference to pi or specifics about its API or functionality but is written independently from the specific agent that implements it. It is concerned with the management of an AI agent and its sessions, context, custom tools, permissions and the like.
+This file does not contain any reference to pi or specifics about its API or functionality but is written independently from the specific agent that implements it. It is concerned with the management of an AI agent and its sessions, context, custom tools, permissions and the like. Tool names in this file are harness-level: every harness implements them under these names.
 
 *See also:* [Workflow](./workflow.md)
 
 *See also:* [Pi plugin](./pi-plugin.md)
 
-## The record
+## Persistence
 
 ### Context
 
-Two sessions must agree on who owns an iteration reliably between separate instances of the harness. It must also survive the termination or restart of the harness or a restart of the device it runs on. The system specified here uses custom iteration records and the harness-specific session records.
+Two sessions must agree on who owns an iteration, across separate harness instances and separate
+processes. The agreement must survive the termination or restart of the harness, and a restart of
+the device it runs on.
 
 ### Rules
 
-- The iteration record is persisted on the file system.
-- The harness writes the record when an iteration starts, and clears the record when the iteration
-  ends.
-- Nothing else clears the record: exit, crash, kill, turning the workflow off and a scope switch all
-  leave the iteration frozen rather than freed.
-- The owning session writes the record; every session in the scope reads the record.
-- One record exists per scope. `artifacts.md` holds the name and the path.
-- A session's own state lives in the harness's session record, one state per scope.
-  **Why:** Not every state holds an iteration so iteration record alone is not sufficient.
+- Every session in a scope sees the scope's open iteration and the session that owns it.
+- Only the owning session changes the open iteration.
+- An open iteration ends only where the workflow ends it. A crash, a restart, a lost session and a
+  scope switch leave it open.
+- A session's state and its current scope survive a restart of the harness.
 
 ## What the agent sees
 
 ### Rules
 
-- The harness injects a dedicated section into the model context for every model request.
+- The harness injects a dedicated section, the state section, into the model context for every model request.
 - The section tells the agent the current state, what that state allows and when to transition to the next states.
 - The section names the current scope, its root and the
   other scope with its state and iteration.
@@ -81,6 +79,7 @@ needs a command that only reads.
 ### Rules
 
 - The harness's proprietary shell tool is free only in states that permit full write access: `S4` and `S8`. Everywhere else the agent has a custom read-only shell tool called `bash_approved`.
+- The harness' native read-only tools like e.g. `grep`, `find` and `ls` are available wherever `bash_approved` is available.
 - The agent names the exact shell command, what the command does, and why the command cannot modify
   anything out of scope. The human approves or denies the request, and the command runs only after an
   approval.
@@ -96,16 +95,17 @@ needs a command that only reads.
 
 ### Rules
 
-- When the harness finds itself or its session or record in a corrupt or undefined state, the harness enters repair mode immediately.
+- When the harness finds a session or a scope's open iteration in a state it cannot interpret, the
+  harness enters repair mode immediately.
   **Why:** rather than introducing complex edge cases for premature automatic programmatic error handling, involve the human in fixing the underlying issue that brought up the error in the first place as it actually comes up.
-- Example conditions are 
-  - a session in `S2` or `S3` while that scope's record names another session, and 
-  - a record naming `S7` or `S8`.
+- Example conditions are
+  - a session in `S2` or `S3` while another session owns the scope's open iteration.
+  - a restart that resumes a session in `S7` or `S8`.
   - an archive plan that already exists when a plan would move there.
-  - a corrupt or deleted iteration record.
-  - a file system failure in writing the iteration record.
+  - an open iteration the harness cannot read.
+  - a failure to persist an open iteration.
 - The harness provides a command so the human can enter repair mode anytime from any state.
-- The harness enters repair mode in the session that sees the inconsistency, and locks the current session temporarily to `S8`. The harness leaves both scopes' recorded states untouched. After a harness restart the session resumes in
+- The harness enters repair mode in the session that sees the inconsistency, and locks the current session temporarily to `S8`. The harness leaves both scopes' states untouched. After a harness restart the session resumes in
   the scope that is current, in the state each scope holds.
 - Repair mode is memory-only
   **Why:** a project-wide lock needs a durable marker. This would introduce further complexity that may fail by itself and lock everyone out.

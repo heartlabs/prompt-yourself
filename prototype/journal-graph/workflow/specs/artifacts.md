@@ -12,24 +12,24 @@ workflow scope.
 ## The scope's files
 
 - **`specs/*.md`** — many files, the scope's spec set.
-- **`specs/<topic>-spike.md`** — one file per spike iteration, deleted when the iteration ends.
+- **`specs/<topic>-spike.md`** — the spec of a spike iteration: one file, until the iteration ends.
 - **`PLAN.md`** — one file: the plan of the open iteration.
 - **`archive/PLAN-<id>.md`** — one file per iteration that wrote a plan, outliving the iteration.
-- **`archive/<topic>-spike.md`** — one file per spike spec, outliving the iteration.
+- **`archive/<topic>-spike.md`** — the same spec file, after the iteration ends, outliving it.
 - **`spike-scratch/`** — one folder of throwaway code, lasting one iteration.
 
 ## The plugin's files
 
 - **`workflow/templates/PLAN.md`** — the empty plan an iteration starts from.
 
-## The records
+## Where the state lives
 
 These live outside the repository, under the agent directory.
 
-- **The iteration record** — `<agent-dir>/workflow/<project-slug>.<scope>.json`, one file per
-  scope.
-- **The session record** — an entry in pi's session file, one per session.
-- **The request trace** — `<agent-dir>/workflow/<project-slug>.requests.jsonl`, one file per
+- **`<agent-dir>/workflow/<project-slug>.<scope>.json`** — the open iteration of a scope, one file
+  per scope.
+- **pi's session file** — one entry per session, holding the session's state and its current scope.
+- **`<agent-dir>/workflow/<project-slug>.requests.jsonl`** — the request trace, one file per
   project.
 
 *See also:* [Workflow](./workflow.md)

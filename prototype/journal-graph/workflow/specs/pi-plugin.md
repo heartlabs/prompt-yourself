@@ -71,8 +71,8 @@ off and on again.
 - `/workflow disable` turns every feature of the plugin off, so that pi behaves as if the plugin was
   not installed. The agent gets back exactly the tools the human configured.
 - `/workflow enable` turns the workflow back on.
-- The switch does nothing else: both plans, the records and the session's states are left exactly as
-  they are.
+- The switch does nothing else: both plans, both open iterations and the sessions' states are left
+  exactly as they are.
 - The switch affects only the pi instance where the human uses it, and nothing about the switch is
   persisted. `/reload` brings the workflow back.
 - While the workflow is off, `/workflow enable` is the only workflow command that acts. The rest are
@@ -83,7 +83,6 @@ off and on again.
 
 ### Rules
 
-- The read-only tools `grep`, `find` and `ls` are active wherever `bash_approved` is available.
 - A read-only tool the human configured stays the human's. The plugin does not take the tool away
   where the shell is free.
 
@@ -103,8 +102,8 @@ off and on again.
 - The badge shows the state's name, which `workflow.md` states, in parentheses after the number:
   `S1 (ALIGN)`.
 - The name is bold and colour-coded: accent in `S1`–`S3` and `S5`, success in `S4`, warning at `S6`.
-- Repair mode and a block by another session are errors. Being blocked is colour only, with no
-  marker character.
+- Repair mode and a blocked session are errors. A blocked session is colour only, with no marker
+  character.
 - The badge costs no extra line.
 - The badge shows the current scope's state. The workflow scope is marked in words:
   `S3 (PLAN · WORKFLOW)`.

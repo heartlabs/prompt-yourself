@@ -74,8 +74,7 @@ The following rules may be cited with their numbers later on. The rules are spli
   - README.md is what a reader reads first: it
    says what the set is for and where each part begins.
   - glossary.md defines the terms.
-  - artifacts.md says what the project's artifacts are, where each one lives, how many there are, and
-   how long each one lasts.
+  - artifacts.md says what the project's artifacts are and where each one lives.
 
    Every other spec file is a requirement file by definition.
 3. Every load-bearing term is defined once, in the glossary. A new load-bearing term is added to the glossary in the same edit that introduces it.

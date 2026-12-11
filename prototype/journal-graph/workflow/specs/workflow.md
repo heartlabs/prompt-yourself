@@ -27,20 +27,20 @@ Conventions used below:
 
 - **Owner** — *Human*: the agent waits and only answers when asked. *Agent*: the agent acts and
   moves the machine itself. *Both*: free conversation, the human moves the machine.
-- **Gates** (`G0`–`G8`) — each gate is a row of the preceding state's transition table, and the row
-  says who MAY pass it.
+- **Gates** (`G1`–`G8`) — each gate names the edges it guards; one gate may guard several rows, and
+  each row names one gate.
 - **Events** — a row's event is written `<actor>: <name>`, with the actor `human` or `agent`. An
   event names a decision rather than a destination, so two rows may carry the same event.
   `pi-plugin.md` states the instrument that fires each event.
 - **Transitions** — a session MUST change state only along a row of the table of the state the
-  session is in. An event that behaves the same in every state needs no row: `human: abandon` is
-  one. A state that refuses the event says so below its table. The machine never infers intent: a
-  message the machine does not route moves nothing. An interrupt moves nothing either, and the next
-  message is a message like any other.
+  session is in. An event that behaves the same in every state needs no row. A state that refuses the
+  event says so below its table. The machine never infers intent: a message the machine does not
+  route moves nothing. An interrupt moves nothing either, and the next message is a message like any
+  other.
 - **Refusals** — a refused event changes nothing, on disk or in the state, and no table lists it.
   Each state lists its refusals below its table, naming the event and the reason.
-- **Unmarked statements** — a statement in a state section with no keyword is a `SHOULD` or a
-  `SHOULD NOT`.
+- **Unmarked statements** — a statement in this file's per-state `Rules` section with no keyword is
+  a `SHOULD` or a `SHOULD NOT`.
 
 ### S1 ALIGN
 
@@ -60,15 +60,13 @@ restatement. Keep asking until the requirement is unambiguous, then say so.
 - The agent MAY ask questions, read the repo, propose options, voice uncertainty and report
   status.
 - The agent MUST NOT modify any file, including a spec.
-- `G1` is the agent's own decision that the requirement is clear. It moves nothing: while the
-  requirement is unclear the agent keeps asking.
 - Arriving from `S3` by `agent: plan stuck` keeps the iteration: the plan is stuck, so the
   iteration pauses for the human.
 
 | event | gate | effect |
 |---|---|---|
-| `human: proceed` | `G2` | moves to `S2` |
-| `human: quick pass` | `G0` | moves to `S5` |
+| `human: proceed` | `G1` | moves to `S2` |
+| `human: quick pass` | `G2` | moves to `S5` |
 
 **Rejection reasons**
 
@@ -131,12 +129,12 @@ each outcome would implicate.
 - The plan SHOULD define the quality gates the change must pass. A gate nothing states is a claim
   nobody checked.
 - `G4` is the agent's gate and no one else's. The gate slows the agent down and makes the agent
-  think; the gate is not a permission.
+  think.
 
 | event | gate | effect |
 |---|---|---|
 | `agent: plan ready` | `G4` | moves to `S4`: the plan is unambiguous |
-| `agent: plan stuck` | `G4` | moves to `S1`, handing the human the stuck plan; the plan stays on disk and the iteration stays open, paused and held |
+| `agent: plan stuck` | `G4` | moves to `S1`, handing the human the stuck plan; the plan stays on disk and the iteration stays open and paused |
 
 **Rejection reasons**
 
@@ -173,8 +171,7 @@ not run.
 
 **Rejection reasons**
 
-- `agent: plan wrong`: the session holds no iteration, so there is no plan to revise and no approved
-  spec.
+- `agent: plan wrong` without an open iteration: there is no plan to revise and no approved spec.
 - `agent: plan ready` and `agent: plan stuck`: only `S3` and `S6` are exits.
 - `human: proceed` and `human: quick pass`: the human has no gate here.
 
@@ -193,7 +190,8 @@ to the human.
 
 #### Rules
 
-- The agent MAY chat and read the repo. A quick pass blocks nobody and is blocked by nobody.
+- The agent MAY chat and read the repo. A quick pass owns no iteration: it blocks no session and it
+  is never a blocked session.
 - The agent MUST NOT modify any file: a quick pass produces no artifact.
 
 | event | gate | effect |
@@ -268,7 +266,7 @@ to work: the failsafe.
 
 **Owner** — Both. A free session: chat and edits alternate freely.
 
-**Iteration record** — none: repair mode writes no record and changes no scope's.
+**Open iteration** — none: repair mode starts none and ends none.
 
 **Guidelines** — find the bug, fix the bug, and say what the agent changed. The fix takes effect at
 the next restart.
@@ -297,8 +295,8 @@ the next restart.
 Every session in the project shares one workflow, made of two scopes. **Assumption:** every session
 is started in the project folder; a session started elsewhere is out of scope of this spec.
 
-There is no heartbeat and no unlock event: the scope's record is the only state. **Assumption:** a
-second session on the same folder shares the files and needs no further protocol.
+There is no heartbeat and no unlock event: a scope's open iteration is the only shared state.
+**Assumption:** a second session on the same folder shares the files and needs no further protocol.
 
 Nothing protects two sessions from editing the same file, in one scope or across the boundary. The
 open iteration protects its artifacts, not the working tree: the spec in flight, `PLAN.md`, the
@@ -306,18 +304,24 @@ archive and the human's hand-test of a planned change.
 
 An iteration is what keeps two sessions out of each other's way.
 
+### About
+
+Two verbs carry the relations in this file. **Own** — whose it is, or who is answerable for it: a
+session owns the open iteration, and a state's owner is the human or the agent. **Hold** — where it
+is and how many: a scope holds iterations, and an iteration holds a plan and an id.
+
+A scope holds its iterations; the open one is owned by one session.
+
 ### Rules
 
 - An iteration starts when a session enters `S2` in a scope that holds no open iteration.
 - An iteration ends on entering `S7` or on `human: abandon`.
 - A scope switch pauses an open iteration: the iteration stays open.
-- Ending an iteration archives the plan of the iteration and allocates the next id of the
-  scope.
+- Ending an iteration archives the plan of the iteration.
 - `human: abandon` marks the plan `> abandoned <date>` before the session moves to `S1`.
 - Entering `S7` marks the plan of the iteration `> completed <date>`.
-- An iteration holds one id and belongs to one session: the session that started the iteration owns
-  it.
-- The first iteration of a scope allocates its id when it starts.
+- An iteration holds one id. The session that started the iteration owns it.
+- A scope allocates the iteration's id when the iteration starts.
 - An iteration holds at most one plan.
 - A quick pass is no iteration: it has no id and no plan.
 - A quick pass that starts inside an open iteration keeps that iteration's id and plan.
@@ -333,6 +337,12 @@ A project is maintained in two tracks: the project itself, and the workflow that
 single command switches the session between the two, so the workflow is maintained in the same
 session as the project. Each track is a **scope**: the project scope and the workflow scope.
 
+A session works in one scope at a time, its current scope; the other scope is the one it is not in.
+
+`workflow/` belongs to the workflow scope: the boundary between the two tracks is what the second
+scope is for. Nothing enforces the boundary, because `S4` and `S8` have free shell access; the
+boundary rests on `S4`'s permission, not on a sandbox.
+
 ### The two scopes
 
 | scope | root |
@@ -342,38 +352,30 @@ session as the project. Each track is a **scope**: the project scope and the wor
 
 - Every artifact path of a state is relative to the current scope's root. This is the only thing a
   scope changes about the state machine.
-- The workflow scope acts as a virtual root inside the project root.
-- Nothing is shared between the two scopes except the harness and the session.
+- The workflow scope's root is a folder inside the project root. Nothing else is shared between the
+  two scopes except the harness and the session.
 
-### What a scope owns
+### What a scope holds
 
-- **One iteration at a time** per scope. A session MAY hold an open iteration in each scope at the
+- **One iteration at a time** per scope. A session MAY own an open iteration in each scope at the
   same time. `S4` in the project scope beside `S3` in the workflow scope is a legal pair.
 - An iteration id never repeats inside the scope.
 
 ### A blocked session
 
-- A session that starts an iteration while the scope holds another session's open iteration is
-  blocked.
+- A session that starts an iteration while the scope holds another session's open iteration is a
+  blocked session.
 - The workflow refuses `human: proceed` for a blocked session.
-- **Blocking** happens in one scope only: the other scope stays free.
+- **Blocked session** — one scope only: the other scope stays free.
 
 ### Switching
 
-Only one scope is ever active per session. The inactive scope remains as it stands in the
-background. A switch makes the current scope inactive and the other scope current.
+Only one scope is current per session. The other scope remains as it stands in the background. A
+switch makes the other scope current.
 
 - `human: work on the workflow` switches to the workflow scope and resumes the scope exactly where
   the scope stopped.
 - `human: work on the project` switches back and resumes the project scope as the scope stands.
-
-### The scope boundary
-
-- `workflow/` belongs to the workflow scope. The project scope SHOULD NOT edit it, `S4` included:
-  the boundary between the two tracks is what the second scope is for. `S8` is the exception: repair
-  works on the workflow.
-  *Why:* nothing enforces the boundary. `S4` and `S8` have free shell access, so the boundary is a
-  rule, not a sandbox.
 
 ## The rest of the spec
 
