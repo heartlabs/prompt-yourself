@@ -2,19 +2,25 @@
 
 ## Context
 
-Some iterations are about experimentation and discovering requirements rather than defining and implementing them. They are called spike iterations. Spike iterations never change the specification within themselves. Their output is data and temporary artifacts that support decision making for future iterations.
+Some iterations are about experimentation and discovering requirements rather than defining and
+implementing them. They are called spike iterations. A spike iteration never changes the
+specification itself, and it produces data and temporary artifacts that support decision making for
+future iterations.
 
 ## The pattern
 
-A spike iteration's workflow is the normal workflow: a spike adds no state, no gate, no event and no word to any
-state section.
+A spike iteration's workflow is the normal workflow: a spike adds no state, no gate, no event and no
+word to the rules of any state.
 
 The differences:
-- There is a dedicated spec document to a spike iteration which is temporary. The spec states what the human *expects to learn*, not what holds after the work.
-- The plan holds the agent's strategy in detail, the questions the spike has to answer, and the results. 
+- A spike iteration owns a dedicated spec document. The spec states what the human *expects to
+  learn*, not what holds after the work.
+- The plan holds the agent's strategy in detail, the questions the spike has to answer, and the
+  results.
   *Why:* the plan survives into the archive, so the findings stay readable beside the work that produced them.
-- `S4`'s output becomes scripts, probes and throwaway prototypes needed to answer the spike's questions. `S4` also performs eventual measurements.
-- `S6` reviews the spike results. The human evaluates the answers generated in the spike iteration.
+- `S4`'s output becomes scripts, probes and throwaway prototypes needed to answer the spike's
+  questions. `S4` also runs the measurements.
+- `S6` is where the human evaluates the answers the spike produced.
 
 ## The spec file
 
@@ -26,9 +32,10 @@ The differences:
 
 ## The plan
 
-- The plan names above spike spec file below its heading.
-- The plan lists the questions as questions, one per line. 
-- Then the plan lists the exact strategies how to gather data or build prototypes to answer those questions and which results would impact the human's decision in which way.
+- The plan names the spec of the spike iteration below its heading.
+- The plan lists the questions as questions, one per line.
+- Then the plan lists the strategies for gathering data or building prototypes, and which result would
+  move the human's decision which way.
 - The plan records the results next to the questions, so the archived plan reads as question →
   answer → consequence.
 - The plan carries what the spike leaves unanswered, so the next iteration knows which questions are
@@ -36,14 +43,18 @@ The differences:
 
 ## The scratch folder
 
-Throwaway code is allowed; leftovers are not.
+The agent MAY write throwaway code in the folder.
 
 - The agent SHOULD NOT pick another folder name: a scope holds one iteration at a time, and a fixed
   name keeps cleanup unambiguous.
-- If the folder does not exist, the agent can create it. The folder SHOULD contain a `.gitignore` ignoring all its contents. If the `.gitignore` is missing, the agent creates it as well.
+- The agent SHOULD create a `.gitignore` in the folder that ignores the folder's contents.
+  *Why:* a scratch file that slips into a commit outlives the iteration it was thrown away with.
 - The harness deletes all the folder's contents when the iteration ends. A scope switch keeps the
   folder, because the resume has to find the workbench. A missing folder is not an error.
 
 ## Archiving the spec
 
-When an iteration ends, the harness moves all `...-spike.md` files to the archive. If a name is already taken in the archive, it appends the iteration id. If that is taken it appends anything until filename is unique. It also replaces the references to the spec file name with its new name in the current iteration's plan only - if present.
+When an iteration ends, the harness moves the `...-spike.md` file to the archive. If the archive
+already holds that name, the harness appends the iteration id. If that name is taken, the harness
+appends characters until the name is unique. The harness also updates the references to the file
+name in the current iteration's plan, when the plan names the file.

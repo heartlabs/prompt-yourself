@@ -2,9 +2,9 @@
 
 ## About
 
-The (agent) harness is the instance that controls the agent and enforces and supports the workflow. This spec file serves as the layer between the abstract workflow definition and its concrete implementation as a pi plugin to help separating the concerns of the specification cleanly and not leaking pi's API and its specific terms throughout the whole spec. It also keeps the door open for future implementations for other coding agents.
+The (agent) harness is the instance that controls the agent and enforces and supports the workflow. This file sits between the abstract workflow definition and its concrete implementation as a pi plugin. That separation keeps the specification's concerns clean and stops pi's API and its specific terms from leaking through the whole spec. It also keeps the door open for future implementations for other coding agents.
 
-This file does not contain any reference to pi or specifics about its API or functionality but is written independently from the specific agent that implements it. It is concerned with the management of an AI agent and its sessions, context, custom tools, permissions and the like. Tool names in this file are harness-level: every harness implements them under these names.
+This file contains no reference to pi and no detail of its API or functionality. The file is written independently of the specific agent that implements it. It is concerned with the management of an AI agent and its sessions, context, custom tools, permissions and the like. Tool names this file defines are harness-level: every harness implements them under these names.
 
 *See also:* [Workflow](./workflow.md)
 
@@ -22,8 +22,8 @@ the device it runs on.
 
 - Every session in a scope sees the scope's open iteration and the session that owns it.
 - Only the owning session changes the open iteration.
-- An open iteration ends only where the workflow ends it. A crash, a restart, a lost session and a
-  scope switch leave it open.
+- Only the workflow ends an open iteration. A crash, a restart, a lost session and a scope switch
+  leave it open.
 - A session's state and its current scope survive a restart of the harness.
 
 ## What the agent sees
@@ -31,11 +31,11 @@ the device it runs on.
 ### Rules
 
 - The harness injects a dedicated section, the state section, into the model context for every model request.
-- The section tells the agent the current state, what that state allows and when to transition to the next states.
+- The section tells the agent the current state, what that state allows and when to move to the next
+  state.
 - The section names the current scope, its root and the
   other scope with its state and iteration.
-- When in doubt, the agent can also retrieve the same information explicitly via the `workflow_state`
-  tool.
+- The agent MAY retrieve the same information explicitly via the `workflow_state` tool.
 
 ## Event input
 
@@ -43,15 +43,16 @@ the device it runs on.
 
 - While a turn runs, the harness ignores human events. The human sends such events after the agent
   turn finished. This rule covers the workflow's state machine, not other input methods.
-- A human event that changes no state sends a notification to the user.
-- An agent event that changes no state returns the agent an error response on the tool call.
+- A human event that changes no state sends a notification to the human.
+- An agent event that changes no state returns an error response to the agent on the tool call.
 - The error response states in detail what failed and why, and names suggested next steps.
 
 ## The transition message
 
 ### Rules
 
-- Every accepted event that changes state announces the new state to the human and to the agent.
+- The harness announces the new state to the human and to the agent for every accepted event that
+  changes state.
 - The announcement is one line, and the line names the new state and what to do, or not to do,
   there.
 - The line enters the transcript and the model context.
@@ -78,17 +79,20 @@ needs a command that only reads.
 
 ### Rules
 
-- The harness's proprietary shell tool is free only in states that permit full write access: `S4` and `S8`. Everywhere else the agent has a custom read-only shell tool called `bash_approved`.
-- The harness' native read-only tools like e.g. `grep`, `find` and `ls` are available wherever `bash_approved` is available.
+- The harness's shell tool is free only in `S4` and `S8`, the states with full write access. Every
+  other state gives the agent a read-only shell tool called `bash_approved`.
+- The harness's native read-only tools, for example `grep`, `find` and `ls`, are available wherever
+  `bash_approved` is.
 - The agent names the exact shell command, what the command does, and why the command cannot modify
-  anything out of scope. The human approves or denies the request, and the command runs only after an
-  approval.
-- Both approval and denial is possible with a single keystroke.
-- The agent SHOULD use the request only for what the read-only tools cannot give. Examples could be a network request or retrieving the state of running processes.
+  anything out of scope. The human approves or denies the request, and the harness runs the command
+  only after approval.
+- Both approval and denial are possible with a single keystroke.
+- The agent SHOULD use the request only for what the read-only tools cannot give. A network request
+  and the state of running processes are examples.
   *Why:* the human has to understand the command before approving, and the agent cannot progress
   until the human decides.
 - The agent SHOULD NOT use the request to write files: writing is what the gate exists to prevent.
-- The agent SHOULD finish the main part of the turn's work before asking, so the human knows an
+- The agent SHOULD finish the main part of the turn's work before asking. The human then knows an
   answer follows shortly after approving.
 
 ## Repair mode
@@ -97,17 +101,18 @@ needs a command that only reads.
 
 - When the harness finds a session or a scope's open iteration in a state it cannot interpret, the
   harness enters repair mode immediately.
-  **Why:** rather than introducing complex edge cases for premature automatic programmatic error handling, involve the human in fixing the underlying issue that brought up the error in the first place as it actually comes up.
+  **Why:** premature programmatic error handling creates complex edge cases; involving the human fixes the underlying issue as it actually comes up.
 - Example conditions are
   - a session in `S2` or `S3` while another session owns the scope's open iteration.
   - a restart that resumes a session in `S7` or `S8`.
   - an archive plan that already exists when a plan would move there.
   - an open iteration the harness cannot read.
   - a failure to persist an open iteration.
-- The harness provides a command so the human can enter repair mode anytime from any state.
-- The harness enters repair mode in the session that sees the inconsistency, and locks the current session temporarily to `S8`. The harness leaves both scopes' states untouched. After a harness restart the session resumes in
-  the scope that is current, in the state each scope holds.
-- Repair mode is memory-only
+- The harness provides a command that enters repair mode from any state at any time.
+- The harness locks the session that sees the inconsistency to `S8`. The harness leaves both scopes'
+  states untouched. After a restart, the session resumes in the current scope, in the state each
+  scope holds.
+- The harness keeps repair mode in memory only.
   **Why:** a project-wide lock needs a durable marker. This would introduce further complexity that may fail by itself and lock everyone out.
 - Repair mode is per harness instance and its running process, not per scope or session.
 

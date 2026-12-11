@@ -17,6 +17,7 @@ workflow scope.
 - **`archive/PLAN-<id>.md`** — one file per iteration that wrote a plan, outliving the iteration.
 - **`archive/<topic>-spike.md`** — the same spec file, after the iteration ends, outliving it.
 - **`spike-scratch/`** — one folder of throwaway code, lasting one iteration.
+- **`spike-scratch/.gitignore`** — one file, ignoring the folder's contents.
 
 ## The plugin's files
 
@@ -33,5 +34,7 @@ These live outside the repository, under the agent directory.
   project.
 
 *See also:* [Workflow](./workflow.md)
+
 *See also:* [Pi plugin](./pi-plugin.md)
+
 *See also:* [Spike iterations](./spike-iterations.md)

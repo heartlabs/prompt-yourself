@@ -2,7 +2,7 @@
 
 ## Context
 
-The pi plugin is the concrete harness implementation. It focusses on pi specifics like the exact user input methods, the dialogs and the message types and other pi specific details the human wants to lock into the spec.
+The pi plugin is the concrete harness implementation. It locks into the spec what is specific to pi: the input methods, the dialogs and the message types.
 
 *See also:* [Workflow](./workflow.md)
 
@@ -11,9 +11,9 @@ The pi plugin is the concrete harness implementation. It focusses on pi specific
 ## Slash commands
 
 ### About
-Below table specifies which trigger can be used to fire one of the events described in the workflow.
-- human can trigger via a pi command (starting with `/`)
-- agent can trigger via a tool call (`workflow_advance`)
+The table below names the trigger that fires each event of the workflow.
+- the human fires a slash command (starting with `/`)
+- the agent fires a tool call (`workflow_advance`)
 
 ### Events
 | trigger | event |
@@ -45,18 +45,18 @@ Below table specifies which trigger can be used to fire one of the events descri
 ### Switching to the owning session
 
 - `/proceed s` fires no event: it switches to the session that owns the current scope's iteration.
-- `/proceed s` is a noop and notifies with a warning when the current session owns the iteration, and an error
-  when nothing is unfinished.
+- `/proceed s` is a noop and notifies with a warning when the current session owns the iteration.
+- `/proceed s` returns an error when nothing is unfinished.
 
 ## The key
 
 - `/proceed` has a shortkey: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered beside it as the
   fallback.
 - The key has the same effect as typing `/proceed` without arguments.
-- The text in the input is sent as a user message immediately after the state change.
-- The human can therefore answer and move the machine in the same turn.
+- The plugin sends the text in the input as a user message immediately after the state change.
+- The human MAY therefore answer and move the machine in the same turn.
 - When the state does not move, the text stays in the input untouched.
-- The text also stays when the destination has chat disabled.
+- When the destination has chat disabled, the text also stays.
 - An empty or whitespace-only input sends no user message.
 
 ## The switch
@@ -71,12 +71,11 @@ off and on again.
 - `/workflow disable` turns every feature of the plugin off, so that pi behaves as if the plugin was
   not installed. The agent gets back exactly the tools the human configured.
 - `/workflow enable` turns the workflow back on.
-- The switch does nothing else: both plans, both open iterations and the sessions' states are left
-  exactly as they are.
+- The switch leaves both plans, both open iterations and the sessions' states exactly as they are.
 - The switch affects only the pi instance where the human uses it, and nothing about the switch is
   persisted. `/reload` brings the workflow back.
-- While the workflow is off, `/workflow enable` is the only workflow command that acts. The rest are
-  answered with an error.
+- While the workflow is off, `/workflow enable` is the only workflow command that acts. The plugin
+  answers the rest with an error.
 - The plugin never disables itself.
 
 ## The tools pi provides
@@ -108,17 +107,17 @@ off and on again.
 - The badge shows the current scope's state. The workflow scope is marked in words:
   `S3 (PLAN · WORKFLOW)`.
 - The project scope stays unmarked: it is the default, and the marker exists to stop the wrong tree.
-- `S8 (REPAIR)` carries no scope marker
+- `S8 (REPAIR)` carries no scope marker.
   **Why:** repair is session-wide, not scope specific.
 
 ## Headless modes
 
 ### Rules
 
-- `print` (`-p`) and `json` cannot show a dialog, so the workflow is off there. 
+- `print` (`-p`) and `json` cannot show a dialog, so the workflow stays off there.
 - When the workflow is turned off in headless mode, the plugin adds one line on stderr to indicate that.
-  **Why:** An agent may use headless mode to test their own changes and may forgot to turn it on. This reminds them.
+  **Why:** An agent may use headless mode to test their own changes and may forget to turn it on. This reminds them.
 - This is session-wide, not per scope.
-- `PI_WORKFLOW=1` turns the workflow on for that invocation, and the gates that need a keypress
-  still cannot be passed.
+- `PI_WORKFLOW=1` turns the workflow on for that invocation, and the human still cannot pass the
+  gates that need a keypress.
 - `rpc` has dialogs, so the workflow governs there as usual.
