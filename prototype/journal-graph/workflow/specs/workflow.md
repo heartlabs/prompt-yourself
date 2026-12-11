@@ -40,14 +40,13 @@ A state section uses the following notation.
 
 - **Transitions** — a session MUST change state only along a row of the table of the state the
   session is in. An event that behaves the same in every state needs no row. `human: abandon` and
-  both scope switches are machine-wide: they take no row, and no state refuses them but `S8`. A
-  state that refuses the event says so below its table. The machine never infers intent: a message
+  both scope switches are machine-wide: they take no row. `S8` refuses all three, and `Iterations`
+  and `Scopes` state when else each one is refused. A state that refuses its own event says so below
+  its table. The machine never infers intent: a message
   the machine does not route moves nothing. An interrupt moves nothing either, and the next message
   is a message like any other.
 - **Refusals** — a refused event MUST change nothing, on disk or in the state. Each state lists its
   refusals below its table, naming the event and the reason.
-- **Unmarked statements** — the agent MUST read a statement in this file's per-state `Rules` section
-  with no keyword as a `SHOULD` or a `SHOULD NOT`.
 
 ### S1 ALIGN
 
@@ -111,7 +110,8 @@ on an alignment issue.
 - The human MAY modify a spec by hand: the spec is the only artifact that the human and the
   agent both modify.
 - The agent SHOULD check for a hand edit at the start of every turn.
-  *Why:* a missed edit means the agent works from a stale spec.
+  *Why:* `S2` is the only state where the human and the agent both modify the same files, and a
+  missed edit means the agent works from a stale spec.
 - On arrival by `agent: plan stuck`, the agent SHOULD explain why the plan is stuck and ask the human
   to help with alignment and spec fixes, before modifying any spec.
   *Why:* the human decides how the gap closes, not the agent.
@@ -247,7 +247,9 @@ human can ask how to test what was built.
 
 - The agent MAY answer questions, explain the change, point at where to look, and read code if
   asked.
-- The agent MUST NOT modify files, fix things proactively, or start new work.
+- The agent MUST NOT modify files.
+- The agent SHOULD NOT fix things proactively or start new work.
+  *Why:* `S6` is the human's test of the result, and new work changes what the human tests.
 
 | event | gate | effect |
 |---|---|---|
@@ -345,7 +347,10 @@ A scope holds its iterations; the open one is owned by one session.
 - An iteration ends on entering `S7` or on `human: abandon`.
 - A scope switch pauses an open iteration: the iteration stays open.
 - Ending an iteration archives the plan of the iteration.
-- `human: abandon` moves the session to this scope's `S1`.
+- `human: abandon` ends the session's quick pass, or the open iteration the session owns, and moves
+  the session to this scope's `S1`.
+- The workflow refuses `human: abandon` when the session is in no quick pass and owns no open
+  iteration in the scope.
 - `human: abandon` marks the plan of the open iteration `> abandoned <date>`.
 - Entering `S7` marks the plan of the iteration `> completed <date>`.
 - An iteration holds one id. The session that started the iteration owns it.

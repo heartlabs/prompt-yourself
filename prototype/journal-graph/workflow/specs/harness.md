@@ -77,12 +77,13 @@ the device it runs on.
 
 Full shell access is also full write access: a command the agent can run can change any file the
 agent can reach. A state that disables the write tools therefore loses the shell too. Some work still
-needs a command that only reads.
+needs a command that only reads. The human's approval is the enforcement: the harness runs no
+command the human has not approved.
 
 ### Rules
 
 - The harness's shell tool is free only in `S4` and `S8`, the states with full write access. Every
-  other state gives the agent a read-only shell tool called `bash_approved`.
+  other state gives the agent an approval-gated shell tool called `bash_approved`.
 - The harness's native read-only tools, for example `grep`, `find` and `ls`, are available wherever
   `bash_approved` is.
 - The agent names the exact shell command, what the command does, and why the command cannot modify

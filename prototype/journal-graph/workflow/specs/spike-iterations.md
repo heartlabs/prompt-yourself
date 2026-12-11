@@ -15,6 +15,7 @@ word to the rules of any state.
 The differences:
 - A spike iteration holds a dedicated temporary spec. The spec states what the human *expects to
   learn*, not what holds after the work.
+- In a spike iteration, the agent SHOULD NOT modify any spec but the temporary spec.
 - The plan holds the agent's strategy in detail, the questions the spike has to answer, and the
   results.
   *Why:* the plan survives into the archive, so the findings stay readable beside the work that produced them.
