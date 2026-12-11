@@ -69,11 +69,10 @@ The following rules may be cited with their numbers later on. The rules are spli
 
 1. Every file of a spec set is transitively reachable from its README.md by relative links. A link
    to a file that does not exist is a defect.
-2. A spec set has three reference files and no more.
+2. A spec set has two reference files and no more.
   - README.md is what a reader reads first: it
    says what the set is for and where each part begins.
   - glossary.md defines the terms.
-  - artifacts.md says what the project's artifacts are and where each one lives.
 
    Every other spec is a requirement file by definition.
 3. Every load-bearing term is defined once, in the glossary. A new load-bearing term is added to the glossary in the same edit that introduces it.

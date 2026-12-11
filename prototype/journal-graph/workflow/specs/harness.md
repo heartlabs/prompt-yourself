@@ -100,23 +100,27 @@ needs a command that only reads.
 
 ## Repair mode
 
+### Context
+
+Repair mode is the failsafe for every situation the workflow does not handle: a bug in the
+workflow's implementation, or workflow state the workflow cannot move forward on its own. Examples
+are an open iteration whose owning session is lost, an open iteration the harness cannot read, a
+failure to persist an open iteration, an archive name that is already taken, and a session in `S2`
+or `S3` while another session owns the scope's open iteration.
+
+The harness hands such a situation to the human instead of handling each case in code. Premature
+programmatic error handling creates complex edge cases, and the human fixes the underlying issue as
+the issue actually comes up.
+
 ### Rules
 
-- When the harness finds a session or a scope's open iteration in a state it cannot interpret, the
-  harness enters repair mode immediately.
-  *Why:* premature programmatic error handling creates complex edge cases; involving the human fixes the underlying issue as it actually comes up.
-- Example conditions are
-  - a session in `S2` or `S3` while another session owns the scope's open iteration.
-  - a restart that resumes a session in `S7` or `S8`.
-  - an archive plan that already exists when a plan would move there.
-  - an open iteration the harness cannot read.
-  - a failure to persist an open iteration.
+- When the harness finds a session or a scope's open iteration in a state the harness cannot
+  interpret, the harness enters repair mode immediately.
 - The harness provides a command that enters repair mode from any state at any time.
-- The harness locks the session that sees the inconsistency to `S8`. The harness leaves both scopes'
-  states untouched. After a restart, the session resumes in the current scope, in the state the
-  session holds in that scope.
-- The harness keeps repair mode in memory only.
-  *Why:* a project-wide lock needs a durable marker. This would introduce further complexity that may fail by itself and lock everyone out.
-- Repair mode is per harness instance and its running process, not per scope or session.
+- Repair mode moves the session to `S8`. Entering repair mode changes neither scope's state nor any
+  open iteration.
+- The harness keeps repair mode in memory, per harness process. A restart ends repair mode.
+  *Why:* a durable marker adds complexity that may fail by itself and lock everyone out.
+- After a restart, the session resumes in its current scope, in the state the session holds there.
 
 *See also:* [Workflow](./workflow.md)

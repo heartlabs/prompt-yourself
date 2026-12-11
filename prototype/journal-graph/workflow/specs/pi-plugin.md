@@ -97,6 +97,15 @@ off and on again.
 - Everything the plugin says is a displayed custom message, the transition message included. The one
   exception is the input text the key sends.
 
+## Where the state lives
+
+### Rules
+
+- The plugin stores the open iteration of each scope outside the repository, in
+  `<agent-dir>/workflow/<project-slug>.<scope>.json`: one file per scope.
+- The plugin stores what `harness.md` keeps across a restart for each session in pi's session file,
+  one entry per session.
+
 ## Pi UX
 
 - The plugin shows the state as a badge on the editor's bottom border: right-aligned, flush with the
