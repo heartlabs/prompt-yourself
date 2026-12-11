@@ -24,7 +24,8 @@ the device it runs on.
 - Only the owning session changes the open iteration.
 - Only the workflow ends an open iteration. A crash, a restart, a lost session and a scope switch
   leave it open.
-- A session's state and its current scope survive a restart of the harness.
+- A session's state in each scope, whether the session is in a quick pass in each scope, and its
+  current scope survive a restart of the harness.
 
 ## What the agent sees
 
@@ -40,9 +41,11 @@ the device it runs on.
 
 ### Rules
 
-- While a turn runs, the harness ignores human events. The human sends such events after the agent
-  turn finished. This rule covers the workflow's state machine, not other input methods.
+- While a turn runs, the harness ignores human events. The human sends such events after the turn
+  ends. This rule covers the workflow's state machine, not other input methods.
 - A human event that changes no state sends a notification to the human.
+- The agent fires an event through the `workflow_advance` tool. The tool takes a destination state,
+  while the event names a decision: the harness maps one to the other.
 - An agent event that changes no state returns an error response to the agent on the tool call.
 - The error response states in detail what failed and why, and names suggested next steps.
 
@@ -90,7 +93,8 @@ needs a command that only reads.
   and the state of running processes are examples.
   *Why:* the human has to understand the command before approving, and the agent cannot progress
   until the human decides.
-- The agent SHOULD NOT use the request to write files: writing is what the gate exists to prevent.
+- The agent SHOULD NOT use the request to modify files: modifying files is what the gate exists to
+  prevent.
 - The agent SHOULD finish the main part of the turn's work before asking. The human then knows an
   answer follows shortly after approving.
 
@@ -100,7 +104,7 @@ needs a command that only reads.
 
 - When the harness finds a session or a scope's open iteration in a state it cannot interpret, the
   harness enters repair mode immediately.
-  **Why:** premature programmatic error handling creates complex edge cases; involving the human fixes the underlying issue as it actually comes up.
+  *Why:* premature programmatic error handling creates complex edge cases; involving the human fixes the underlying issue as it actually comes up.
 - Example conditions are
   - a session in `S2` or `S3` while another session owns the scope's open iteration.
   - a restart that resumes a session in `S7` or `S8`.
@@ -109,10 +113,10 @@ needs a command that only reads.
   - a failure to persist an open iteration.
 - The harness provides a command that enters repair mode from any state at any time.
 - The harness locks the session that sees the inconsistency to `S8`. The harness leaves both scopes'
-  states untouched. After a restart, the session resumes in the current scope, in the state each
-  scope holds.
+  states untouched. After a restart, the session resumes in the current scope, in the state the
+  session holds in that scope.
 - The harness keeps repair mode in memory only.
-  **Why:** a project-wide lock needs a durable marker. This would introduce further complexity that may fail by itself and lock everyone out.
+  *Why:* a project-wide lock needs a durable marker. This would introduce further complexity that may fail by itself and lock everyone out.
 - Repair mode is per harness instance and its running process, not per scope or session.
 
 *See also:* [Workflow](./workflow.md)

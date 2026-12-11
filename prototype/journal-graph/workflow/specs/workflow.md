@@ -27,8 +27,6 @@ two scopes it runs in.
 
 A state section uses the following notation.
 
-- **Owner** — *Human*: the agent waits and only answers when asked. *Agent*: the agent acts and
-  moves the machine itself. *Both*: free conversation, the human moves the machine.
 - **Gates** (`G1`–`G8`) — each gate names the edges it guards; one gate may guard several rows, and
   each row names one gate.
 - **Events** — a row's event is written `<actor>: <name>`, with the actor `human` or `agent`. An
@@ -37,6 +35,9 @@ A state section uses the following notation.
 
 ### Rules
 
+- **Owner** — each state names an owner. *Human*: the agent waits and only answers when asked.
+  *Agent*: the agent acts and moves the machine itself. *Both*: free conversation, the human moves
+  the machine.
 - **Transitions** — a session MUST change state only along a row of the table of the state the
   session is in. An event that behaves the same in every state needs no row. `human: abandon` and
   both scope switches are machine-wide: they take no row, and no state refuses them but `S8`. A
@@ -56,10 +57,9 @@ A state section uses the following notation.
 solution answers a misunderstood problem. The machine starts here, and every iteration and every
 quick pass that ends comes back here.
 
-**Owner** — Both. The agent asks and reports; the human moves the machine.
-
 #### Rules
 
+- **Owner** — Both. The agent asks and reports; the human moves the machine.
 - The agent MAY ask questions, read the repo, propose options, voice uncertainty and report
   status.
 - The agent MUST NOT modify any file, including a spec.
@@ -69,8 +69,6 @@ quick pass that ends comes back here.
   *Why:* a guessed reading becomes a requirement nobody agreed.
 - The agent SHOULD announce that the requirement is unambiguous.
   *Why:* the human moves the machine on the agent's word, and a silent agent leaves them guessing.
-- Arriving from `S3` by `agent: plan stuck` keeps the iteration: the plan is stuck, so the
-  iteration pauses for the human.
 
 | event | gate | effect |
 |---|---|---|
@@ -79,35 +77,42 @@ quick pass that ends comes back here.
 
 **Rejection reasons**
 
+- `human: proceed` for a blocked session: another session owns the scope's open iteration.
 - any agent event: the agent has no gate here.
 
 ### S2 SPEC
 
 #### Context
 
-**Purpose** — The spec holds the human's expectations and requirements and is the source of truth
-for them. The spec is the only part of this prototype that survives the throw-away code. Working
+**Purpose** — The spec set holds the human's expectations and requirements and is the source of
+truth for them. The spec set is the only part of this prototype that survives the throw-away code. Working
 on the spec is working on the problem: an agreed spec change is the signal that the technical
 details can be decided.
 
-**Owner** — Agent.
+An open iteration re-enters `S2` when the plan is stuck: a stuck plan has usually found a gap in the
+spec.
 
 #### Rules
 
+- **Owner** — Agent.
 - The agent MAY modify any `.md` file directly under the current scope's `specs/`, create one, and
   read anything.
-- The agent MUST NOT delete a spec file, or touch a file outside `specs/`.
+- The agent MUST NOT delete a spec.
+- The agent MUST NOT modify a file outside `specs/`.
 - The agent complies with every requirement of the spec of specs for every edit.
-- The agent SHOULD write only what the human agreed in `S1`.
+- The agent SHOULD write only what the human agreed.
   *Why:* the spec records the human's decisions, not the agent's.
 - The agent SHOULD ask instead of deciding a detail on the human's behalf.
   *Why:* a decision the agent takes alone enters the spec as a requirement nobody agreed.
 - The agent SHOULD NOT state how the code does it.
   *Why:* how the code works is the plan's to decide, and the spec outlives the code.
-- The human MAY edit a spec file by hand: the spec is the only artifact that the human and the
-  agent both write.
+- The human MAY modify a spec by hand: the spec is the only artifact that the human and the
+  agent both modify.
 - The agent SHOULD check for a hand edit at the start of every turn.
   *Why:* a missed edit means the agent works from a stale spec.
+- On arrival by `agent: plan stuck`, the agent SHOULD present the stuck plan and its open question
+  before modifying any spec.
+  *Why:* the human decides how the spec gap closes, not the agent.
 
 | event | gate | effect |
 |---|---|---|
@@ -124,35 +129,35 @@ details can be decided.
 
 **Purpose** — Turn the approved spec into unambiguous technical steps. The plan keeps the agent
 focused on the spec changes and on nothing else, at the quality the spec asks for. The archive
-keeps it as context for a later iteration, if needed. The human does not read or review the plan.
-
-**Owner** — Agent.
+keeps it as context for a later iteration, if needed. The human does not review the plan, unless
+`agent: plan stuck` hands the plan over.
 
 #### Rules
 
+- **Owner** — Agent.
 - The agent MAY modify the current scope's `PLAN.md` and read anything.
 - The agent MUST NOT modify any other file.
 - The agent SHOULD plan the current iteration only.
   *Why:* the main purpose of the plan is to help the agent focus on the current iteration alone.
 - The plan SHOULD state steps that are concrete and verifiable.
-  *Why:* this is so the agent can verify if they are keeping to the plan as intended and change course in time if needed.
+  *Why:* the agent can then verify that it keeps to the plan as intended, and change course in time.
 - The agent SHOULD NOT plan beyond the spec.
   *Why:* a plan that needs more than the spec allows has found a spec gap.
 - For steps that later decisions depend on, the plan SHOULD say what each outcome would implicate.
   *Why:* an outcome nobody can read changes no decision.
-- The plan SHOULD define the quality gates the change must pass. A gate nothing states is a claim
-  nobody checked.
+- The plan SHOULD define the quality checks the change must pass. An unstated quality check is a
+  claim nobody verified.
 - `G4` is the agent's gate and no one else's. The gate slows the agent down and makes the agent
   think.
 
 | event | gate | effect |
 |---|---|---|
 | `agent: plan ready` | `G4` | moves to `S4`: the plan is unambiguous |
-| `agent: plan stuck` | `G4` | moves to `S1`, handing the human the stuck plan; the plan stays on disk and the iteration stays open and paused |
+| `agent: plan stuck` | `G4` | moves to `S2`, handing the human the stuck plan; the plan stays on disk and the iteration stays open |
 
 **Rejection reasons**
 
-- `agent: plan wrong` and `agent: work done`: only `S1` and `S4` are exits.
+- `agent: plan wrong` and `agent: work done`: only `S2` and `S4` are exits.
 - `human: proceed` and `human: quick pass`: the human has no gate here.
 
 ### S4 IMPLEMENT
@@ -161,20 +166,21 @@ keeps it as context for a later iteration, if needed. The human does not read or
 
 **Purpose** — Do the planned work and prove it passes the agent tests, without expanding scope.
 
-**Owner** — Agent.
-
 #### Rules
 
-- The agent MAY edit any file under the current scope's root, run shell commands and run tests.
+- **Owner** — Agent.
+- The agent MAY modify any file under the current scope's root outside the other scope's root, run
+  shell commands and run tests.
 - The agent SHOULD NOT modify the other scope's root.
   *Why:* the two scopes are separate tracks, and an edit across the boundary changes a scope whose
   state the session does not hold.
 - The agent SHOULD follow the plan.
   *Why:* otherwise the work from `S3` would have been meaningless.
-- The agent SHOULD NOT change the spec, or add or clean up what the plan does not contain.
-  **Why:** the plan exists to prevent scope creep in the first place.
-- The agent SHOULD run the tests and pass every quality gate the plan names before moving to `S6`.
-  A gate left unrun is work reported as done.
+- The agent SHOULD NOT modify the spec. The agent SHOULD NOT add or clean up what the plan does not
+  contain.
+  *Why:* the plan exists to prevent scope creep in the first place.
+- Before moving to `S6`, the agent SHOULD run the tests and pass every quality check the plan names.
+  A quality check left unrun is work reported as done.
 - The agent SHOULD report what changed, how it was verified and what was not run.
   *Why:* the human tests what the agent reports, so an unreported gap is untested work.
 - When the plan cannot be followed or a new finding invalidates the plan, the agent SHOULD move to
@@ -188,7 +194,8 @@ keeps it as context for a later iteration, if needed. The human does not read or
 
 **Rejection reasons**
 
-- `agent: plan wrong` without an open iteration: there is no plan to revise and no approved spec.
+- `agent: plan wrong` during a quick pass: a quick pass holds no plan, and a change that needs a
+  plan goes through `S1` as a full iteration.
 - `agent: plan ready` and `agent: plan stuck`: only `S3` and `S6` are exits.
 - `human: proceed` and `human: quick pass`: the human has no gate here.
 
@@ -199,12 +206,12 @@ keeps it as context for a later iteration, if needed. The human does not read or
 **Purpose** — A quick pass for small fixes that do not change the spec: no ceremony for a typo
 or a cosmetic bug.
 
-**Owner** — Both; only the human starts a quick pass.
-
 #### Rules
 
-- The agent MAY chat and read the repo. A quick pass owns no iteration: it blocks no session and it
-  is never a blocked session.
+- **Owner** — Both.
+- The agent MAY chat and read the repo.
+- A quick pass blocks no session.
+- A session in a quick pass is never a blocked session.
 - The agent MUST NOT modify any file: a quick pass produces no artifact.
 - The agent SHOULD confirm that the change is small and agreed before implementation starts.
   *Why:* a quick pass that grows is a feature nobody planned.
@@ -229,10 +236,9 @@ or a cosmetic bug.
 the case where everything passes and the behaviour is still wrong. Chat stays available, so the
 human can ask how to test what was built.
 
-**Owner** — Human.
-
 #### Rules
 
+- **Owner** — Human.
 - The agent MAY answer questions, explain the change, point at where to look, and read code if
   asked.
 - The agent MUST NOT modify files, fix things proactively, or start new work.
@@ -253,10 +259,9 @@ human can ask how to test what was built.
 **Purpose** — Have the human reflect on the iteration — on what was built and on how the workflow
 felt — before moving on. The notes are the human's own; nothing reads the notes.
 
-**Owner** — Human. No chat: the state takes a decision, not a message.
-
 #### Rules
 
+- **Owner** — Human. No chat: the state takes a decision, not a message.
 - The agent MUST NOT act in `S7`: the state asks the agent nothing.
 - `S7` routes no chat: the `G8` event is its only transition.
 
@@ -277,19 +282,17 @@ felt — before moving on. The notes are the human's own; nothing reads the note
 **Purpose** — Fix the implementation when the implementation cannot explain what it sees. Not a place
 to work: the failsafe.
 
-**Owner** — Both. A free session: chat and edits alternate freely.
-
-**Open iteration** — none: repair mode starts none and ends none.
-
 #### Rules
 
+- **Owner** — Both. A free session: chat and edits alternate freely.
+- **Open iteration** — none: repair mode starts none and ends none.
 - The harness enters `S8` through repair mode only.
 - The agent MAY modify anything inside `workflow/`, and run any shell command or use any tool the
   session has.
 - The agent SHOULD NOT leave a tool behind: the agent removes a tool that it added once the session
   leaves `S8`.
   *Why:* a tool left behind changes what the next session can do.
-- The agent SHOULD NOT touch the project outside `workflow/`: `S8` fixes the implementation, not the
+- The agent SHOULD NOT modify the project outside `workflow/`: `S8` fixes the implementation, not the
   project.
 - The agent SHOULD report what it changed in `S8`.
   *Why:* the fix takes effect at the next restart, so an unreported change reaches the human as a
@@ -321,7 +324,8 @@ An iteration is what keeps two sessions out of each other's way.
 
 Two verbs carry the relations in this file. **Own** — whose it is, or who is answerable for it. A
 session owns the open iteration, and a state's owner is the human or the agent. **Hold** — where it
-is and how many: a scope holds iterations, and an iteration holds a plan and an id.
+is and how many: a scope holds iterations, and an iteration holds a plan and an id. **Part of** — a
+quick pass is part of an iteration when entering `S7` or `human: abandon` ends that iteration.
 
 A scope holds its iterations; the open one is owned by one session.
 
@@ -336,13 +340,16 @@ A scope holds its iterations; the open one is owned by one session.
 - Entering `S7` marks the plan of the iteration `> completed <date>`.
 - An iteration holds one id. The session that started the iteration owns it.
 - A scope allocates the iteration's id when the iteration starts.
-- An iteration holds at most one plan.
-- The harness MUST write `PLAN.md` from the template when the iteration starts, with the heading
+- An iteration holds exactly one plan.
+- The harness MUST create `PLAN.md` from the template when the iteration starts, with the heading
   `# Plan — iteration <id>`.
-- A quick pass is no iteration: it has no id and no plan.
-- A quick pass that starts inside an open iteration keeps that iteration's id and plan.
-- A quick pass holds no plan, so entering `S7` or `human: abandon` marks nothing.
-- A session is always in exactly one state.
+- A quick pass is no iteration: a quick pass holds no id and no plan.
+- A quick pass starts on `human: quick pass` and ends when the session next enters `S1`.
+- A quick pass started in `S6` is part of the open iteration. Entering `S7` completes that
+  iteration, and `human: abandon` abandons that iteration.
+- A quick pass started in `S1` is part of no iteration. Entering `S7` or `human: abandon` ends no
+  iteration.
+- A session is always in exactly one state per scope.
 - A session MAY work on one iteration after the other.
 - Sessions in some states own no iteration.
 
@@ -380,8 +387,7 @@ boundary rests on `S4`'s rule, not on a sandbox.
 
 ### A blocked session
 
-- A session that starts an iteration while the scope holds another session's open iteration is a
-  blocked session.
+- A session in `S1` is a blocked session while another session owns the scope's open iteration.
 - The workflow refuses `human: proceed` for a blocked session.
 - A blocked session blocks one scope only: the other scope stays free.
 
@@ -391,9 +397,11 @@ Only one scope is current per session. The other scope remains as it stands in t
 switch makes the other scope current.
 
 - A switch is available in every state and moves no state.
-- `human: work on the workflow` switches to the workflow scope and resumes the scope exactly where
-  the scope stopped.
-- `human: work on the project` switches back and resumes the project scope as the scope stands.
+- `human: work on the workflow` switches to the workflow scope and resumes the workflow scope as the
+  scope stands.
+- `human: work on the project` switches to the project scope and resumes the project scope as the
+  scope stands.
+- A switch to the current scope is refused: the session is already there.
 
 ## The rest of the spec
 

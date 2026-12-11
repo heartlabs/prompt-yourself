@@ -24,7 +24,7 @@ The table below names the trigger that fires each event of the workflow.
 | `/workflow improve` | `human: work on the workflow` |
 | `/workflow project` | `human: work on the project` |
 | `workflow_advance({ state: "S4" })` | `agent: plan ready` |
-| `workflow_advance({ state: "S1" })` | `agent: plan stuck` |
+| `workflow_advance({ state: "S2" })` | `agent: plan stuck` |
 | `workflow_advance({ state: "S3" })` | `agent: plan wrong` |
 | `workflow_advance({ state: "S6" })` | `agent: work done` |
 
@@ -33,8 +33,6 @@ The table below names the trigger that fires each event of the workflow.
 - Every trigger fires the event the table names, and nothing else.
 - `/workflow repair` fires no event: it enters repair mode with no condition required.
 - `/workflow` prints the report that `workflow_state` reports.
-- `workflow_advance` takes a destination while the event names a decision: the plugin maps one to the
-  other.
 
 ### The `S7` selector
 
@@ -48,8 +46,10 @@ The table below names the trigger that fires each event of the workflow.
 ### Switching to the owning session
 
 - `/proceed s` fires no event: it switches to the session that owns the current scope's iteration.
-- `/proceed s` is a noop and notifies with a warning when the current session owns the iteration.
-- `/proceed s` returns an error when nothing is unfinished.
+- When the current session owns the iteration, `/proceed s` changes nothing and sends a warning
+  notification.
+- When the current scope holds no open iteration, `/proceed s` changes nothing and sends an error
+  notification.
 
 ## The key
 
@@ -79,7 +79,7 @@ off and on again.
   persisted. `/reload` brings the workflow back.
 - While the workflow is off, `/workflow enable` is the only workflow command that acts. The plugin
   answers the rest with an error.
-- The plugin never disables itself.
+- The plugin never disables itself, except in the headless modes below.
 
 ## The tools pi provides
 
@@ -112,7 +112,7 @@ off and on again.
   `S3 (PLAN · WORKFLOW)`.
 - The project scope stays unmarked: it is the default, and the marker exists to stop the wrong tree.
 - `S8 (REPAIR)` carries no scope marker.
-  **Why:** repair is session-wide, not scope specific.
+  *Why:* repair is not scope-specific.
 
 ## Headless modes
 
@@ -120,7 +120,7 @@ off and on again.
 
 - `print` (`-p`) and `json` cannot show a dialog, so the workflow stays off there.
 - When the workflow is turned off in headless mode, the plugin adds one line on stderr to indicate that.
-  **Why:** An agent may use headless mode to test their own changes and may forget to turn it on. This reminds them.
+  *Why:* an agent may use headless mode to test its own changes and may forget to turn the workflow on.
 - This is session-wide, not per scope.
 - `PI_WORKFLOW=1` turns the workflow on for that invocation, and the human still cannot pass the
   gates that need a keypress.

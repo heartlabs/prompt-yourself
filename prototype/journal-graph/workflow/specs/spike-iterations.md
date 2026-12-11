@@ -9,11 +9,11 @@ future iterations.
 
 ## The pattern
 
-A spike iteration's workflow is the normal workflow: a spike adds no state, no gate, no event and no
+A spike iteration's workflow is the normal workflow. A spike adds no state, no gate, no event and no
 word to the rules of any state.
 
 The differences:
-- A spike iteration owns a dedicated spec document. The spec states what the human *expects to
+- A spike iteration holds a dedicated temporary spec. The spec states what the human *expects to
   learn*, not what holds after the work.
 - The plan holds the agent's strategy in detail, the questions the spike has to answer, and the
   results.
@@ -22,7 +22,7 @@ The differences:
   questions. `S4` also runs the measurements.
 - `S6` is where the human evaluates the answers the spike produced.
 
-## The spec file
+## The spike's spec
 
 - The file opens with this banner, so that an agent that stumbles into the file reads it correctly:
 

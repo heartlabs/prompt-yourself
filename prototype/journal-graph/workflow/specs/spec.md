@@ -17,31 +17,32 @@ Common failure modes are
 
 When the specification of a project is just agent-generated code, tests and code comments, drift is inevitable. Writing a spec naively, without a process and without structure, also makes it hard to keep the spec complete, relevant and maintainable.
 
-This format lets both agent and human find, maintain and define requirements. It aims at the right balance between under- and overspecifying: specifying the *right* things becomes easy. The spec is complete about obligations and silent about everything else.
+This format lets both agent and human find, maintain and define requirements. It aims at the right balance between under- and overspecifying: specifying the *right* things becomes easy. The spec set is complete about obligations and silent about everything else.
 
 ## What a spec is
 
-- A spec is the complete and single source of truth for the requirements and expectations of the current state of the project.
+- A spec set is the complete and single source of truth for the requirements and expectations of the current state of the project.
 - A spec states what is true when the work is done, never how to build what the spec describes.
 - A spec records each decision the human took and its reason, so a later reader can look it up.
 - The agent edits a spec only for a change the human explicitly requested. A spec does not record
   a decision the human is indifferent to. 
-  **Why:** Common failure mode: the agent proposed A, B and C with a suggestion,
+  *Why:* Common failure mode: the agent proposed A, B and C with a suggestion,
   and the human answered "OK". That approves one possibility, not the only one. Locking in this unimportant decision in the spec may block the right path forward in the future.
 - Anything a spec does not state is not a requirement, and the agent MAY change it at will. The
   agent SHOULD report, in the same turn, a change that alters behaviour.
-  **Why:** Unreported, the human finds the change in the work instead of in the spec.
+  *Why:* Unreported, the human finds the change in the work instead of in the spec.
 - A spec SHOULD NOT contain historical information that is not relevant to the current state. Once a
-  requirement becomes irrelevant the agent removes it without a trace.
+  requirement becomes irrelevant the agent deletes it without a trace.
+  *Why:* history in a spec reads as a current requirement.
 
 ## Conventions
 
 ### About
-Five keywords. Four come from BCP 14 (RFC 2119 and RFC 8174) with their standard meanings; the
-fifth departs from them.
+Five keywords, borrowed from BCP 14 (RFC 2119 and RFC 8174). This file redefines all five by what
+enforces them rather than by the strength of the obligation.
 
-Note: `SHOULD NOT` departs from BCP 14, which licenses deviation at the agent's discretion. Here it does
-the reverse: the agent holds no discretion, the human holds the exception. `REQUIRED`, `SHALL` and
+Note: `SHOULD NOT` departs furthest from BCP 14, which licenses deviation at the agent's discretion.
+Here it does the reverse: the agent holds no discretion, the human holds the exception. `REQUIRED`, `SHALL` and
 `OPTIONAL` are not used.
 
 ### Keywords
@@ -74,16 +75,16 @@ The following rules may be cited with their numbers later on. The rules are spli
   - glossary.md defines the terms.
   - artifacts.md says what the project's artifacts are and where each one lives.
 
-   Every other spec file is a requirement file by definition.
+   Every other spec is a requirement file by definition.
 3. Every load-bearing term is defined once, in the glossary. A new load-bearing term is added to the glossary in the same edit that introduces it.
-  **Why:** A single ubiquitous language keeps the spec disciplined and makes each term easy to look up.
+  *Why:* A single ubiquitous language keeps the spec disciplined and makes each term easy to look up.
 4. A spec that uses a term in another sense is a defect. No synonym stands in for a term.
 5. A verb or an adjective names an action or a property of a load-bearing term. The spec defines it
    in the file whose rules use it, at its first mention. A trivial meaning needs no separate
    sentence: the first mention is the definition. No synonym may exist for the same action or
    property, and one word may not carry two meanings.
-  **Why:** For example, a spec that mentions "deleting" a file and "removing" a file reads as if the
-  two differ, where file is a load-bearing term. The spec becomes ambiguous. The same holds for
+  *Why:* For example, "deleting" a file and "removing" a file read as two different actions, where
+  file is a load-bearing term. The spec becomes ambiguous. The same holds for
   adjectives: a "blank" file or an "empty" file.
 6. The agent fixes a defect in the spec in the same edit that found it. The agent stops and asks
    when the fix needs a decision the agent cannot take. In any case the agent reports the fix to the
@@ -91,13 +92,13 @@ The following rules may be cited with their numbers later on. The rules are spli
 
 ### Reference files
 
-7. A reference file guides the reader through the spec by giving a high-level introduction and linking to other spec files. The glossary additionally introduces common terminology. A reference file states no requirement.
+7. A reference file guides the reader through the spec by giving a high-level introduction and linking to other specs. The glossary additionally introduces common terminology. A reference file states no requirement.
 
 ### Requirement files
 
 #### About
 
-In an requirement file there are requirement sections and non-requirement sections.
+In a requirement file there are requirement sections and non-requirement sections.
 
 Each group below says which sections its rules bind.
 
@@ -117,7 +118,7 @@ These rules bind both requirement- and non-requirement sections:
   Every statement in a requirement section is binding. Vice versa, no statement in a non-requirement section may ever be formulated or interpreted as a rule or requirement.
 
 9. No sentence over 25 words.
-10. A requirement file may not link to another spec file except via pointer lines. A
+10. A requirement file may not link to another spec except via pointer lines. A
    pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
    where `Title` is the title of the linked file.
 
