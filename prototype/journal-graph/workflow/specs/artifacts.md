@@ -12,14 +12,15 @@ workflow scope.
 ## The scope's files
 
 - **`specs/*.md`** — many files, the scope's spec set.
-- **`PLAN.md`** — one file: the plan of the open iteration, lasting one iteration.
+- **`specs/<topic>-spike.md`** — one file per spike iteration, deleted when the iteration ends.
+- **`PLAN.md`** — one file: the plan of the open iteration.
 - **`archive/PLAN-<id>.md`** — one file per iteration that wrote a plan, outliving the iteration.
-- **`archive/<topic>-spike.md`** — one file per copied spike spec, outliving the iteration.
+- **`archive/<topic>-spike.md`** — one file per spike spec, outliving the iteration.
 - **`spike-scratch/`** — one folder of throwaway code, lasting one iteration.
 
 ## The plugin's files
 
-- **`workflow/templates/PLAN.md`** — one file: the empty plan an iteration starts from.
+- **`workflow/templates/PLAN.md`** — the empty plan an iteration starts from.
 
 ## The records
 

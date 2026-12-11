@@ -78,9 +78,11 @@ The following rules may be cited with their numbers later on. The rules are spli
    how long each one lasts.
 
    Every other spec file is a requirement file by definition.
-3. Every load-bearing term is defined once, in the glossary.
+3. Every load-bearing term is defined once, in the glossary. A new load-bearing term is added to the glossary in the same edit that introduces it.
+**Why:** This helps both defining a ubiquous language ensuring we keep discipline about it and makes it easy to look up the precise meaning of a term.
 4. A spec that uses a term in another sense is a defect. No synonym stands in for a term.
-5. A new load-bearing term is added to the glossary in the same edit that introduces it.
+5. Verbs and adjectives used with such terms are defined in the spec file that defines the term in detail. If the verb are adjective's definition is trivial, the first mention of it counts as definition. However no synonyms may exist for the same action or property and the same word may not be used for different meanings.
+**Why:** If for example the spec mentions "deleting" a file and "removing" a file, where file is a load-bearing term in the glossary, it reads as if they might be two different things and the spec becomes ambiguous. The same with adjectives, e.g. a "blank" file or an "empty" file. 
 6. The agent fixes a defect in the spec in the same edit that found it.  The
    agent stops and asks when the fix needs a decision the agent cannot take. In any case the agent reports the fix to the human.
 
