@@ -24,8 +24,8 @@ the device it runs on.
 - Only the owning session changes the open iteration.
 - Only the workflow ends an open iteration. A crash, a restart, a lost session and a scope switch
   leave it open.
-- A session's state in each scope, whether the session is in a quick pass in each scope, and its
-  current scope survive a restart of the harness.
+- A session's current scope and the session's state in each scope survive a restart of the harness.
+- Whether a session is in a quick pass in each scope survives a restart of the harness.
 
 ## What the agent sees
 
@@ -103,11 +103,15 @@ command the human has not approved.
 
 ### Context
 
-Repair mode is the failsafe for every situation the workflow does not handle: a bug in the
-workflow's implementation, or workflow state the workflow cannot move forward on its own. Examples
-are an open iteration whose owning session is lost, an open iteration the harness cannot read, a
-failure to persist an open iteration, an archive name that is already taken, and a session in `S2`
-or `S3` while another session owns the scope's open iteration.
+Repair mode is the failsafe for every situation the workflow does not handle. Such a situation is a
+bug in the workflow's implementation, or workflow state the workflow cannot move forward on its own.
+Examples:
+
+- an open iteration whose owning session is lost
+- an open iteration the harness cannot read
+- a failure to persist an open iteration
+- an archive name that is already taken
+- a session in `S2` or `S3` while another session owns the scope's open iteration
 
 The harness hands such a situation to the human instead of handling each case in code. Premature
 programmatic error handling creates complex edge cases, and the human fixes the underlying issue as

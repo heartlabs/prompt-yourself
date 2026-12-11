@@ -110,10 +110,10 @@ on an alignment issue.
 - The human MAY modify a spec by hand: the spec is the only artifact that the human and the
   agent both modify.
 - The agent SHOULD check for a hand edit at the start of every turn.
-  *Why:* `S2` is the only state where the human and the agent both modify the same files, and a
-  missed edit means the agent works from a stale spec.
-- On arrival by `agent: plan stuck`, the agent SHOULD explain why the plan is stuck and ask the human
-  to help with alignment and spec fixes, before modifying any spec.
+  *Why:* `S2` is the only state where the human and the agent both modify the same files. A missed
+  edit means the agent works from a stale spec.
+- On arrival by `agent: plan stuck`, the agent SHOULD explain why the plan is stuck before modifying
+  any spec. The agent SHOULD then ask the human for help with alignment and spec fixes.
   *Why:* the human decides how the gap closes, not the agent.
 
 | event | gate | effect |
@@ -198,8 +198,8 @@ human does not review the plan.
 
 **Rejection reasons**
 
-- `agent: plan wrong` during a quick pass: a quick pass holds no plan, and a change that needs a
-  plan goes through `S1` as a full iteration.
+- `agent: plan wrong` during a quick pass: a quick pass holds no plan. A change that needs a plan
+  goes through `S1` as a full iteration.
 - `agent: plan ready` and `agent: plan stuck`: only `S3` and `S6` are exits.
 - `human: proceed` and `human: quick pass`: the human has no gate here.
 
@@ -288,9 +288,9 @@ felt — before moving on. The notes are the human's own; nothing reads the note
 
 #### Context
 
-**Purpose** — Get the workflow working again when the workflow cannot move forward on its own: fix
-the workflow's implementation, or fix the workflow's state by hand. Not a place to work: the
-failsafe.
+**Purpose** — Get the workflow working again when the workflow cannot move forward on its own.
+`S8` fixes the workflow's implementation, or fixes the workflow's state by hand. Not a place to
+work: the failsafe.
 
 **Owner** — Both. A free session: chat and edits alternate freely.
 
