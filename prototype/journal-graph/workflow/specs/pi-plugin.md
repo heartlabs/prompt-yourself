@@ -11,7 +11,8 @@ The pi plugin is the concrete harness implementation. This file locks into the s
 ## Slash commands
 
 ### About
-The table below names the trigger that fires each event of the workflow.
+The table below names the trigger of each event: of the transition table, of the session events
+and of the plugin events.
 - the human fires a slash command (starting with `/`)
 - the agent fires a tool call (`workflow_advance`)
 
@@ -21,35 +22,37 @@ The table below names the trigger that fires each event of the workflow.
 | `/proceed` | `human: proceed` |
 | `/proceed q` | `human: quick pass` |
 | `/proceed n` | `human: abandon` |
+| `/proceed s` | `human: go to owner` |
 | `/workflow improve` | `human: work on the workflow` |
 | `/workflow project` | `human: work on the project` |
+| `/workflow repair` | `human: repair` |
+| `/workflow disable` | `human: workflow off` |
+| `/workflow enable` | `human: workflow on` |
 | the `S7` selector's `back to aligning` | `human: back to aligning` |
 | `workflow_advance({ state: "S4" })` | `agent: plan ready` |
 | `workflow_advance({ state: "S2" })` | `agent: plan stuck` |
 | `workflow_advance({ state: "S3" })` | `agent: plan wrong` |
 | `workflow_advance({ state: "S6" })` | `agent: work done` |
 
+`/workflow` alone fires no event: it prints the report that `workflow_state` reports.
+
 ### Rules
 
 - Every trigger fires the event the table names, and nothing else.
-- `/workflow repair` fires no event: it enters repair mode with no condition required.
-- `/workflow` prints the report that `workflow_state` reports.
 
 ### The `S7` selector
 
 - In `S7` the selector offers the state's only transition, `human: back to aligning`, beside a
   switch to the other scope.
-- The scope switch is not a transition: it changes which scope is current and leaves the state of both
-  scopes as it is.
+- When the workflow refuses an event in `S7`, the selector opens again.
 - While the selector shows, the selector owns the input, so chat is unavailable rather than discouraged.
 - A dismissed selector reopens on the next typed input, which the selector swallows.
 
-### Switching to the owning session
+### Going to the owning session
 
-- `/proceed s` fires no event: it moves the human to the session that owns the current scope's iteration.
-- When the current session owns the iteration, `/proceed s` changes nothing and sends a warning
+- When the current session owns the open iteration, the refusal of `human: go to owner` is a warning
   notification.
-- When the current scope holds no open iteration, `/proceed s` changes nothing and sends an error
+- When the current scope holds no open iteration, the refusal of `human: go to owner` is an error
   notification.
 
 ## The key
@@ -69,6 +72,13 @@ The table below names the trigger that fires each event of the workflow.
 
 In situations where the workflow might get in the way of the human, we want a quick way to turn it
 off and on again.
+
+### Plugin events
+
+| event | effect |
+|---|---|
+| `human: workflow off` | turns the workflow off in this pi instance |
+| `human: workflow on` | turns the workflow on in this pi instance |
 
 ### Rules
 
@@ -121,7 +131,7 @@ off and on again.
 - The badge shows the current scope's state. The badge marks the workflow scope in words:
   `S3 (PLAN · WORKFLOW)`.
 - The project scope stays unmarked: it is the default, and the marker exists to stop the wrong tree.
-- `S8 (REPAIR)` carries no scope marker.
+- In repair mode, the badge shows `REPAIR` instead of the state, with no scope marker.
   *Why:* repair is not scope-specific.
 
 ## Headless modes
@@ -132,6 +142,6 @@ off and on again.
 - When headless mode keeps the workflow off, the plugin adds one line on stderr to indicate that.
   *Why:* an agent may use headless mode to test its own changes and may forget to turn the workflow on.
 - Headless mode keeps the workflow off for the whole session, not per scope.
-- `PI_WORKFLOW=1` turns the workflow on for that invocation, and the human still cannot pass the
-  gates that need a key.
+- `PI_WORKFLOW=1` turns the workflow on for that invocation, and the human still cannot fire the
+  events that need a key.
 - `rpc` has dialogs, so the workflow governs there as usual.

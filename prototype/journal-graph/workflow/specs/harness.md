@@ -25,7 +25,6 @@ the device it runs on.
 - Only the workflow ends an open iteration. A crash, a restart, a lost session and a scope switch
   leave the open iteration open.
 - A session's current scope and the session's state in each scope survive a restart of the harness.
-- Whether a session is in a quick pass in each scope survives a restart of the harness.
 
 ## What the agent sees
 
@@ -41,14 +40,42 @@ the device it runs on.
 
 ### Rules
 
-- While a turn runs, the harness ignores human events. The human sends such events after the turn
-  ends. This rule covers the workflow's state machine, not other triggers.
-- When a human event changes no state, the harness sends a notification to the human.
+- While a turn runs, the harness ignores every human event except `human: repair`. The human sends
+  such events after the turn ends.
+- When a human event changes nothing, the harness sends a notification to the human.
+- For every refused event, the harness gives a reason that names the failed criterion of the gate,
+  or the missing row or condition.
 - The agent fires an event through the `workflow_advance` tool. The tool takes a destination state,
   while the event names a decision: the harness maps one to the other.
-- When an agent event changes no state, the harness returns an error response to the agent on the
+- When an agent event changes nothing, the harness returns an error response to the agent on the
   tool call.
 - The error response states in detail what failed and why, and names suggested next steps.
+
+## Session events
+
+### About
+
+Session events act on the session: on its current scope, on repair mode, or on which session the
+human works in. No session event moves a scope's state.
+
+### Table
+
+| event | effect |
+|---|---|
+| `human: work on the workflow` | makes the workflow scope current |
+| `human: work on the project` | makes the project scope current |
+| `human: go to owner` | moves the human to the session that owns the current scope's open iteration |
+| `human: repair` | enters repair mode |
+| `harness: repair` | enters repair mode |
+
+### Rules
+
+- Only one scope is current per session. The other scope stays as it stands in the background.
+- A scope switch resumes the new current scope in the state the session holds there.
+- The harness refuses a scope switch to the current scope: the session is already there.
+- When the current scope holds no open iteration, the harness refuses `human: go to owner`.
+- When the current session owns the open iteration, the harness refuses `human: go to owner`.
+- In repair mode, the harness refuses every event but `human: repair`.
 
 ## The transition message
 
@@ -81,8 +108,8 @@ command the human has not approved.
 
 ### Rules
 
-- The harness's shell tool is free only in `S4` and `S8`, the states with full write access. Every
-  other state gives the agent an approval-gated shell tool called `bash_approved`.
+- The harness's shell tool is free only in `S4`, in `S4Q` and in repair mode, which have full write
+  access. Every other state gives the agent an approval-gated shell tool called `bash_approved`.
 - The harness's native read-only tools, for example `grep`, `find` and `ls`, are available wherever
   `bash_approved` is.
 - The agent names the exact shell command, what the command does, and why the command cannot modify
@@ -118,12 +145,27 @@ the issue actually comes up.
 
 ### Rules
 
+- Repair mode is a mode of the session, not a state. While the session is in repair mode, the
+  workflow of both scopes stands still.
 - When the harness finds a session or a scope's open iteration in a condition the harness
-  cannot interpret, the harness enters repair mode immediately.
-- The harness provides a command that enters repair mode from any state at any time.
-- Repair mode moves the session to `S8`. Entering repair mode changes neither scope's state nor any
-  open iteration.
+  cannot interpret, the harness fires `harness: repair` immediately.
+- The human MAY fire `human: repair` in any state at any time.
+- Entering repair mode changes neither scope's state nor any open iteration.
 - The harness keeps repair mode in memory, per harness process. A restart ends repair mode.
   *Why:* a durable marker adds complexity that may fail by itself and lock everyone out.
+- When repair mode ends, the session resumes its current scope in the state the session holds there.
+- In repair mode, the agent MAY modify any file, run any shell command and use any tool the session
+  has.
+- The agent SHOULD NOT use repair mode to work on the project.
+  *Why:* repair mode skips every gate, so project work there escapes the workflow.
+- Before modifying anything, the agent SHOULD align with the human on the repair.
+  *Why:* with full access and no gate, the human's tight loop is the only check left.
+- The agent SHOULD NOT go beyond the agreed repair.
+  *Why:* a repair that grows is unplanned work without a gate.
+- Before reporting the repair as done, the agent SHOULD delete every tool it added in repair mode.
+  *Why:* a tool left behind changes what the next session can do.
+- The agent SHOULD report what it changed in repair mode.
+  *Why:* the fix takes effect at the next restart, so an unreported change reaches the human as a
+  surprise.
 
 *See also:* [Workflow](./workflow.md)

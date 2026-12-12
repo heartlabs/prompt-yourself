@@ -9,7 +9,7 @@ If you are new here, start with the table below.
 | --- | --- |
 | [`spec.md`](./spec.md) | How to write a spec: keywords, style, rules. |
 | [`glossary.md`](./glossary.md) | The definition of every load-bearing term. |
-| [`workflow.md`](./workflow.md) | The state machine — states, events, gates and where each state leads — and the iterations and the two scopes it runs in. |
+| [`workflow.md`](./workflow.md) | The state machine — states, the transition table, gates and actions — and the iterations and the two scopes it runs in. |
 | [`harness.md`](./harness.md) | The agent harness supporting and enforcing the workflow. |
 | [`pi-plugin.md`](./pi-plugin.md) | Pi specific requirements of the pi plugin harness implementation. |
 | [`artifacts.md`](./artifacts.md) | The project's artifacts: the name and path of each. |
