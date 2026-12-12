@@ -21,16 +21,16 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | load-bearing term | A term whose meaning a requirement depends on. | [`spec.md`](./spec.md) rule 3 |
 | non-requirement section | A section in a requirement file that contains no requirements by itself but rather useful context. | [`spec.md`](./spec.md) rule 8 |
 | notification | A UI message the harness shows the human, invisible for the agent. | [`harness.md`](./harness.md) |
-| plan | Agent-written document outlining scope and details of an iteration's implementation tasks. | [`workflow.md`](./workflow.md) |
+| plan | Agent-written document outlining the extent and details of an iteration's implementation tasks. | [`workflow.md`](./workflow.md) |
 | pointer line | Standardized line in a spec to reference another spec. | [`spec.md`](./spec.md) rule 10 |
 | quality check | A verifiable criterion the plan names, which the change passes before `S6`. | [`workflow.md`](./workflow.md) |
 | quick pass | A run of work from `human: quick pass` to the session's next `S1`, holding no plan. | [`workflow.md`](./workflow.md) |
 | reference file | Spec that holds no requirement in itself but serves as a reference to the reader. | [`spec.md`](./spec.md) rule 2 |
-| repair mode | A harness mode that assists the human in getting the workflow working again, by fixing its implementation or its state. | [`harness.md`](./harness.md) |
+| repair mode | A harness mode that assists the human in getting the workflow working again, by fixing its implementation or its stored data. | [`harness.md`](./harness.md) |
 | requirement file | Spec that contains requirements. | [`spec.md`](./spec.md) rule 2 |
 | requirement | A binding statement in a requirement section. | [`spec.md`](./spec.md) rule 8 |
 | requirement section | Section in a requirement file that contains requirements, as opposed to a non-requirement section. | [`spec.md`](./spec.md) rule 8 |
-| scope | Files and artifacts of the project an iteration works on. | [`workflow.md`](./workflow.md) |
+| scope | One of the two tracks a project is maintained in, `project` or `workflow`, each with its own root. | [`workflow.md`](./workflow.md) |
 | scope root | The root directory of a scope. | [`workflow.md`](./workflow.md) |
 | scope switch | The move of one session to the other scope. | [`workflow.md`](./workflow.md) |
 | session | One harness conversation. | [`harness.md`](./harness.md) |
@@ -41,6 +41,6 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | state | One of the positions of the workflow's state machine. | [`workflow.md`](./workflow.md) |
 | state section | The part of the model context that keeps the agent aware of the current state and scope and how to act within them. | [`harness.md`](./harness.md) |
 | transition message | The one line an accepted event writes to announce the new state. | [`harness.md`](./harness.md) |
-| turn | One run of the agent, from the human's message that starts the turn to the last output of the turn. | — |
+| turn | One run of the agent, from the human's message that starts the turn to the last output of the turn. | [`harness.md`](./harness.md) |
 | why-line | One line labelled `*Why:*`, giving context about the requirement above it. | [`spec.md`](./spec.md) rule 24 |
 | workflow | The machine of states, gates and scopes that governs one project. | [`workflow.md`](./workflow.md) |

@@ -12,7 +12,7 @@ The workflow exists for two problems:
    on what the intent still is.
 2. **The agent's bounds.** Any coding agent has a common failure mode: it starts working on work
    that is not ready, or that nobody asked for. The gates make it clear what is expected in a given
-   phase, and write tools are disabled in brainstorming and specification phases.
+   state. For example write tools are disabled in the state dedicated to alignment and limited to the spec set in the state dedicated to specification.
 
 The machine runs in one of two scopes, `project` or `workflow`. This file states the machine and the
 two scopes it runs in.
@@ -25,23 +25,23 @@ two scopes it runs in.
 
 ### About
 
-A state section uses the following notation.
+The section of each state uses the following notation.
 
 - **Owner** — who drives the state, to convey the state's intent. *Human*: the human works and the
   agent answers when asked. *Agent*: the agent works and moves the machine itself. *Both*: free
   conversation, and the human moves the machine.
-- **Gates** (`G1`–`G8`) — each gate names the edges it guards; one gate may guard several rows, and
+- **Gates** (`G1`–`G8`) — each gate names the transitions it guards; one gate may guard several rows, and
   each row names one gate.
 - **Events** — a row's event is written `<actor>: <name>`, with the actor `human` or `agent`. An
   event names a decision rather than a destination, so two rows may carry the same event.
-  `pi-plugin.md` states the instrument that fires each event.
+  `pi-plugin.md` states the trigger that fires each event.
 
 ### Rules
 
 - **Transitions** — a session MUST change state only along a row of the table of the state the
-  session is in. An event that behaves the same in every state needs no row. `human: abandon` and
+  session is in. TODO: exceptions are machine wide events like scope changes, repair mode, abandon iteration - make that clearer! An event that behaves the same in every state needs no row. `human: abandon` and
   both scope switches are machine-wide: they take no row. `S8` refuses all three, and `Iterations`
-  and `Scopes` state when else each one is refused. A state that refuses its own event says so below
+  and `Scopes` state when else the workflow refuses each one. A state that refuses its own event says so below
   its table. The machine never infers intent: a message
   the machine does not route moves nothing. An interrupt moves nothing either, and the next message
   is a message like any other.
@@ -60,14 +60,14 @@ quick pass that ends comes back here.
 
 #### Rules
 
-- The agent MAY ask questions, read the repo, propose options, voice uncertainty and report
+- The agent MAY ask questions, read the repository, propose options, voice uncertainty and report
   status.
 - The agent MUST NOT modify any file, including a spec.
 - The agent SHOULD restate the intent and name the assumptions behind the restatement.
   *Why:* an agreed restatement is the only evidence that the problem is understood.
 - The agent SHOULD keep asking until the intent admits only one reading.
   *Why:* a guessed reading becomes a requirement nobody agreed.
-- The agent SHOULD announce that the requirement is unambiguous.
+- The agent SHOULD announce that the intent admits only one reading.
   *Why:* the human moves the machine on the agent's word, and a silent agent leaves them guessing.
 
 | event | gate | effect |
@@ -75,7 +75,7 @@ quick pass that ends comes back here.
 | `human: proceed` | `G1` | moves to `S2` |
 | `human: quick pass` | `G2` | moves to `S5` |
 
-**Rejection reasons**
+**Refusals**
 
 - `human: proceed` for a blocked session: another session owns the scope's open iteration.
 - any agent event: the agent has no gate here.
@@ -105,7 +105,7 @@ on an alignment issue.
   *Why:* the spec records the human's decisions, not the agent's.
 - The agent SHOULD ask instead of deciding a detail on the human's behalf.
   *Why:* a decision the agent takes alone enters the spec as a requirement nobody agreed.
-- The agent SHOULD NOT state how the code does it.
+- The agent SHOULD NOT state how the code works.
   *Why:* how the code works is the plan's to decide, and the spec outlives the code.
 - The human MAY modify a spec by hand: the spec is the only artifact that the human and the
   agent both modify.
@@ -120,16 +120,16 @@ on an alignment issue.
 |---|---|---|
 | `human: proceed` | `G3` | moves to `S3` |
 
-**Rejection reasons**
+**Refusals**
 
-- `human: quick pass`: there is no quick pass out of a spec review.
+- `human: quick pass`: there is no quick pass out of `S2`.
 - any agent event: the agent has no gate here.
 
 ### S3 PLAN
 
 #### Context
 
-**Purpose** — Turn the approved spec into unambiguous technical steps. The plan keeps the agent
+**Purpose** — Turn the approved spec change into unambiguous technical steps. The plan keeps the agent
 focused on the spec changes and on nothing else, at the quality the spec asks for. The archive
 keeps it as context for a later iteration, if needed. The plan is written by the agent for the agent: the
 human does not review the plan.
@@ -144,9 +144,9 @@ human does not review the plan.
   *Why:* the main purpose of the plan is to help the agent focus on the current iteration alone.
 - The plan SHOULD state steps that are concrete and verifiable.
   *Why:* the agent can then verify that it keeps to the plan as intended, and change course in time.
-- The agent SHOULD NOT plan beyond the spec.
-  *Why:* a plan that needs more than the spec allows has found a spec gap.
-- For steps that later decisions depend on, the plan SHOULD say what each outcome would implicate.
+- The agent SHOULD NOT plan beyond the spec set.
+  *Why:* a plan that needs more than the spec set allows has found a spec gap.
+- For steps that later decisions depend on, the plan SHOULD say what each outcome implies.
   *Why:* an outcome nobody can read changes no decision.
 - The plan SHOULD define the quality checks the change must pass. An unstated quality check is a
   claim nobody verified.
@@ -158,49 +158,49 @@ human does not review the plan.
 | `agent: plan ready` | `G4` | moves to `S4`: the plan is unambiguous |
 | `agent: plan stuck` | `G4` | moves to `S2`; the plan stays on disk and the iteration stays open |
 
-**Rejection reasons**
+**Refusals**
 
-- `agent: plan wrong` and `agent: work done`: only `S2` and `S4` are exits.
+- `agent: plan wrong` and `agent: work done`: only transitions to `S2` and `S4` leave `S3`.
 - `human: proceed` and `human: quick pass`: the human has no gate here.
 
 ### S4 IMPLEMENT
 
 #### Context
 
-**Purpose** — Do the planned work and prove it passes the agent tests, without expanding scope.
+**Purpose** — Do the planned work and prove it passes the agent tests, without going beyond the plan.
 
 **Owner** — Agent.
 
 #### Rules
 
-- The agent MAY modify any file under the current scope's root outside the other scope's root, run
+- The agent MAY modify any file of the current scope, run
   shell commands and run tests.
-- The agent SHOULD NOT modify the other scope's root.
+- The agent SHOULD NOT modify any file of the other scope.
   *Why:* the two scopes are separate tracks, and an edit across the boundary changes a scope whose
   state the session does not hold.
 - The agent SHOULD follow the plan.
   *Why:* otherwise the work from `S3` would have been meaningless.
-- The agent SHOULD NOT modify the spec. The agent SHOULD NOT add or clean up what the plan does not
+- The agent SHOULD NOT modify any spec. The agent SHOULD NOT add or clean up what the plan does not
   contain.
-  *Why:* the plan exists to prevent scope creep in the first place.
+  *Why:* the plan exists to prevent unplanned work in the first place.
 - Before moving to `S6`, the agent SHOULD run the tests and pass every quality check the plan names.
   A quality check left unrun is work reported as done.
 - The agent SHOULD report what changed, how it was verified and what was not run.
   *Why:* the human tests what the agent reports, so an unreported gap is untested work.
-- When the plan cannot be followed or a new finding invalidates the plan, the agent SHOULD move to
+- When the agent cannot follow the plan or a new finding invalidates the plan, the agent SHOULD move to
   `S3`.
-  The plan is what needs fixing then.
+  A plan the agent cannot follow is what needs fixing.
 
 | event | gate | effect |
 |---|---|---|
 | `agent: work done` | `G5` | moves to `S6` |
-| `agent: plan wrong` | `G5` | moves to `S3` in the same turn on the same iteration; the plan is revised rather than abandoned |
+| `agent: plan wrong` | `G5` | moves to `S3` in the same turn on the same iteration; the agent revises the plan rather than abandoning it |
 
-**Rejection reasons**
+**Refusals**
 
 - `agent: plan wrong` during a quick pass: a quick pass holds no plan. A change that needs a plan
   goes through `S1` as a full iteration.
-- `agent: plan ready` and `agent: plan stuck`: only `S3` and `S6` are exits.
+- `agent: plan ready` and `agent: plan stuck`: only transitions to `S3` and `S6` leave `S4`.
 - `human: proceed` and `human: quick pass`: the human has no gate here.
 
 ### S5 QUICK
@@ -214,11 +214,11 @@ or a cosmetic bug.
 
 #### Rules
 
-- The agent MAY chat and read the repo.
+- The agent MAY chat and read the repository.
 - A quick pass blocks no session.
 - A session in a quick pass is never a blocked session.
 - The agent MUST NOT modify any file: a quick pass produces no artifact.
-- The agent SHOULD confirm that the change is small and agreed before implementation starts.
+- Before implementation starts, the agent SHOULD confirm that the change is small and agreed.
   *Why:* a quick pass that grows is a feature nobody planned.
 - When the change needs a spec or plan change, the agent SHOULD hand the decision back to the
   human.
@@ -228,7 +228,7 @@ or a cosmetic bug.
 |---|---|---|
 | `human: proceed` | `G6` | moves to `S4`, with the agreed change standing in for the plan, and nothing written on the way |
 
-**Rejection reasons**
+**Refusals**
 
 - `human: quick pass`: the session is already in a quick pass.
 - any agent event: only the human moves a quick pass.
@@ -245,8 +245,8 @@ human can ask how to test what was built.
 
 #### Rules
 
-- The agent MAY answer questions, explain the change, point at where to look, and read code if
-  asked.
+- The agent MAY answer questions, explain the change, point at where to look, and, if
+  asked, read code.
 - The agent MUST NOT modify files.
 - The agent SHOULD NOT fix things proactively or start new work.
   *Why:* `S6` is the human's test of the result, and new work changes what the human tests.
@@ -256,9 +256,9 @@ human can ask how to test what was built.
 | `human: proceed` | `G7` | moves to `S7` |
 | `human: quick pass` | `G7` | moves to `S5` |
 
-**Rejection reasons**
+**Refusals**
 
-- any agent event: no agent edge leaves `S6`.
+- any agent event: no agent transition leaves `S6`.
 
 ### S7 NOTES
 
@@ -278,25 +278,24 @@ felt — before moving on. The notes are the human's own; nothing reads the note
 |---|---|---|
 | `human: back to aligning` | `G8` | moves to this scope's `S1` |
 
-**Rejection reasons**
+**Refusals**
 
-- dismissing the selector: nothing is chosen, and the session stays in `S7`.
+- dismissing the selector: the human chooses nothing, and the session stays in `S7`.
 - `human: proceed`: it moves nothing, and `S7` offers the decision again.
-- `human: quick pass` and any agent event: neither is an edge out of `S7`.
+- `human: quick pass` and any agent event: neither is a transition out of `S7`.
 
 ### S8 REPAIR
 
 #### Context
 
 **Purpose** — Get the workflow working again when the workflow cannot move forward on its own.
-`S8` fixes the workflow's implementation, or fixes the workflow's state by hand. Not a place to
+`S8` fixes the workflow's implementation, or fixes the workflow's stored data by hand. Not a place to
 work: the failsafe.
 
 **Owner** — Both. A free session: chat and edits alternate freely.
 
 #### Rules
 
-- No event starts or ends an iteration in `S8`.
 - The harness enters `S8` through repair mode only.
 - The agent MAY modify any file, run any shell command and use any tool the session has.
 - The agent SHOULD NOT use `S8` to work on the project.
@@ -312,7 +311,7 @@ work: the failsafe.
   surprise.
 - No event moves the session out of `S8`: the state has no exit, so it has no transition table.
 
-**Rejection reasons**
+**Refusals**
 
 - every event, `human: abandon` included: refused.
 
@@ -321,9 +320,9 @@ work: the failsafe.
 ### Context
 
 Every session in the project shares one workflow, made of two scopes. **Assumption:** every session
-is started in the project folder; a session started elsewhere is out of scope of this spec.
+is started in the project folder; a session started elsewhere is not covered by this spec.
 
-There is no heartbeat and no unlock event: a scope's open iteration is the only shared state.
+There is no heartbeat and no unlock event: a scope's open iteration is the only thing the sessions share.
 **Assumption:** a second session on the same folder shares the files and needs no further protocol.
 
 Nothing protects two sessions from editing the same file, in one scope or across the boundary. The
@@ -334,7 +333,7 @@ An iteration is what keeps two sessions out of each other's way.
 
 ### About
 
-Two verbs carry the relations in this file. **Own** — whose it is, or who is answerable for it. A
+Four words carry the relations in this file. **Own** — whose it is, or who is answerable for it. A
 session owns the open iteration, and a state's owner is the human, the agent or both. **Hold** — where it
 is and how many: a scope holds iterations, and an iteration holds a plan and an id. **Open** — an iteration is open from its start until its end.
 **Part of** — a quick pass is part of an iteration when entering `S7` or `human: abandon` ends that iteration.
@@ -343,24 +342,28 @@ A scope holds its iterations; the open one is owned by one session.
 
 ### Rules
 
-- An iteration starts when a session enters `S2` in a scope that holds no open iteration.
-- An iteration ends on entering `S7` or on `human: abandon`.
+- When a session enters `S2` in a scope that holds no open iteration, an iteration starts.
+- When the owning session enters `S7` or fires `human: abandon`, the iteration ends.
 - A scope switch pauses an open iteration: the iteration stays open.
-- Ending an iteration archives the plan of the iteration.
+- When an iteration ends, the harness archives the plan of the iteration.
 - `human: abandon` ends the session's quick pass, or the open iteration the session owns, and moves
   the session to this scope's `S1`.
-- The workflow refuses `human: abandon` when the session is in no quick pass and owns no open
-  iteration in the scope.
-- `human: abandon` marks the plan of the open iteration `> abandoned <date>`.
-- Entering `S7` marks the plan of the iteration `> completed <date>`.
+- When the session is in no quick pass and owns no open iteration in the scope, the workflow
+  refuses `human: abandon`.
+- On `human: abandon`, the harness marks the plan of the open iteration the session owns
+  `> abandoned <date>`.
+- When the owning session enters `S7`, the harness marks the plan of the iteration
+  `> completed <date>`.
 - An iteration holds one id. The session that started the iteration owns it.
-- A scope allocates the iteration's id when the iteration starts.
+- When the iteration starts, the scope allocates the iteration's id.
 - An iteration holds exactly one plan.
-- The harness MUST create `PLAN.md` from the template when the iteration starts, with the heading
+- When the iteration starts, the harness MUST create `PLAN.md` from the template, with the heading
   `# Plan — iteration <id>`.
 - A quick pass is no iteration: a quick pass holds no id and no plan.
-- A quick pass starts on `human: quick pass` and ends when the session next enters `S1`.
-- A quick pass started in `S6` is part of the open iteration. Entering `S7` completes that
+- A quick pass starts on `human: quick pass`. When the session next enters `S1`, the quick pass
+  ends.
+- A quick pass started in `S6` is part of the open iteration the session owns, if the session
+  owns one. Entering `S7` completes that
   iteration, and `human: abandon` abandons that iteration.
 - A quick pass started in `S1` is part of no iteration. Entering `S7` or `human: abandon` ends no
   iteration.
@@ -389,35 +392,36 @@ boundary rests on `S4`'s rule, not on a sandbox.
 | `project` | `.` |
 | `workflow` | `workflow/` |
 
-- Every artifact path of a state is relative to the current scope's root. This is the only thing a
-  scope changes about the state machine.
+- The workflow scope holds every file under `workflow/`. The project scope holds every file under
+  `.` outside `workflow/`.
+- Every artifact path of a state is relative to the current scope's root. The artifact paths are the
+  only thing a scope changes about the state machine.
 - The workflow scope's root is a folder inside the project root. Nothing else is shared between the
   two scopes except the harness and the session.
 
 ### What a scope holds
 
-- **One iteration at a time** per scope. A session MAY own an open iteration in each scope at the
+- A scope holds at most one open iteration. A session MAY own an open iteration in each scope at the
   same time. `S4` in the project scope beside `S3` in the workflow scope is a legal pair.
 - An iteration id never repeats inside the scope.
 
 ### A blocked session
 
-- A session in `S1` is a blocked session while another session owns the scope's open iteration.
-- The workflow refuses `human: proceed` for a blocked session.
-- A blocked session blocks one scope only: the other scope stays free.
+- While another session owns the scope's open iteration, a session in `S1` is a blocked session.
+- A session is blocked in one scope only: the other scope stays unblocked.
 
 ### Switching
 
 Only one scope is current per session. The other scope remains as it stands in the background. A
 switch makes the other scope current.
 
-- A switch is available in every state and moves no state.
+- A switch is available in every state but `S8` and moves no state.
 - `human: work on the workflow` switches to the workflow scope and resumes the workflow scope as the
   scope stands.
 - `human: work on the project` switches to the project scope and resumes the project scope as the
   scope stands.
-- A switch to the current scope is refused: the session is already there.
+- The workflow refuses a switch to the current scope: the session is already there.
 
-## The rest of the spec
+## The rest of the spec set
 
 *See also:* [Pi plugin](./pi-plugin.md)

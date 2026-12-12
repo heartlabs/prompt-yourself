@@ -2,7 +2,7 @@
 
 ## Context
 
-The pi plugin is the concrete harness implementation. It locks into the spec what is specific to pi: the input methods, the dialogs and the message types.
+The pi plugin is the concrete harness implementation. This file locks into the spec set what is specific to pi: the triggers, the dialogs and the message types.
 
 *See also:* [Workflow](./workflow.md)
 
@@ -23,6 +23,7 @@ The table below names the trigger that fires each event of the workflow.
 | `/proceed n` | `human: abandon` |
 | `/workflow improve` | `human: work on the workflow` |
 | `/workflow project` | `human: work on the project` |
+| the `S7` selector's `back to aligning` | `human: back to aligning` |
 | `workflow_advance({ state: "S4" })` | `agent: plan ready` |
 | `workflow_advance({ state: "S2" })` | `agent: plan stuck` |
 | `workflow_advance({ state: "S3" })` | `agent: plan wrong` |
@@ -40,12 +41,12 @@ The table below names the trigger that fires each event of the workflow.
   switch to the other scope.
 - The scope switch is not a transition: it changes which scope is current and leaves the state of both
   scopes as it is.
-- The selector owns the input while it is open, so chat is unavailable rather than discouraged.
+- While the selector shows, the selector owns the input, so chat is unavailable rather than discouraged.
 - A dismissed selector reopens on the next typed input, which the selector swallows.
 
 ### Switching to the owning session
 
-- `/proceed s` fires no event: it switches to the session that owns the current scope's iteration.
+- `/proceed s` fires no event: it moves the human to the session that owns the current scope's iteration.
 - When the current session owns the iteration, `/proceed s` changes nothing and sends a warning
   notification.
 - When the current scope holds no open iteration, `/proceed s` changes nothing and sends an error
@@ -53,16 +54,16 @@ The table below names the trigger that fires each event of the workflow.
 
 ## The key
 
-- `/proceed` has a shortkey: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered beside it as the
+- `/proceed` has a key: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered beside it as the
   fallback.
 - The key has the same effect as typing `/proceed` without arguments.
-- The plugin sends the text in the input as a user message immediately after the state change.
+- Immediately after the state change, the plugin sends the text in the input as a user message.
 - The human MAY therefore answer and move the machine in the same turn.
 - When the state does not move, the text stays in the input untouched.
 - When the destination has chat disabled, the text also stays.
 - An empty or whitespace-only input sends no user message.
 
-## The switch
+## Turning the workflow off
 
 ### Context
 
@@ -71,14 +72,14 @@ off and on again.
 
 ### Rules
 
-- `/workflow disable` turns every feature of the plugin off, so that pi behaves as if the plugin was
-  not installed. The agent gets back exactly the tools the human configured.
+- `/workflow disable` turns every feature of the plugin off, so that pi behaves exactly as
+  without the plugin. The agent gets back exactly the tools the human configured.
 - `/workflow enable` turns the workflow back on.
-- The switch leaves both plans, both open iterations and the sessions' states exactly as they are.
-- The switch affects only the pi instance where the human uses it, and nothing about the switch is
-  persisted. `/reload` brings the workflow back.
+- `/workflow disable` and `/workflow enable` leave both plans, both open iterations and the sessions' states exactly as they are.
+- Both commands affect only the pi instance where the human uses them, and the plugin persists
+  nothing about them. `/reload` brings the workflow back.
 - While the workflow is off, `/workflow enable` is the only workflow command that acts. The plugin
-  answers the rest with an error.
+  answers every other workflow command with an error.
 - The plugin never disables itself, except in the headless modes below.
 
 ## The tools pi provides
@@ -97,7 +98,7 @@ off and on again.
 - Everything the plugin says is a displayed custom message, the transition message included. The one
   exception is the input text the key sends.
 
-## Where the state lives
+## Where the stored data lives
 
 ### Rules
 
@@ -117,7 +118,7 @@ off and on again.
 - Repair mode and a blocked session are errors and take their own colour. A blocked session is colour
   only, with no marker character.
 - The badge costs no extra line.
-- The badge shows the current scope's state. The workflow scope is marked in words:
+- The badge shows the current scope's state. The badge marks the workflow scope in words:
   `S3 (PLAN · WORKFLOW)`.
 - The project scope stays unmarked: it is the default, and the marker exists to stop the wrong tree.
 - `S8 (REPAIR)` carries no scope marker.
@@ -128,9 +129,9 @@ off and on again.
 ### Rules
 
 - `print` (`-p`) and `json` cannot show a dialog, so the workflow stays off there.
-- When the workflow is turned off in headless mode, the plugin adds one line on stderr to indicate that.
+- When headless mode keeps the workflow off, the plugin adds one line on stderr to indicate that.
   *Why:* an agent may use headless mode to test its own changes and may forget to turn the workflow on.
-- This is session-wide, not per scope.
+- Headless mode keeps the workflow off for the whole session, not per scope.
 - `PI_WORKFLOW=1` turns the workflow on for that invocation, and the human still cannot pass the
-  gates that need a keypress.
+  gates that need a key.
 - `rpc` has dialogs, so the workflow governs there as usual.

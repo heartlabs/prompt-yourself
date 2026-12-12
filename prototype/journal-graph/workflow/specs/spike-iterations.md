@@ -4,7 +4,7 @@
 
 Some iterations are about experimentation and discovering requirements rather than defining and
 implementing them. They are called spike iterations. A spike iteration never changes the
-specification itself, and it produces data and temporary artifacts that support decision making for
+spec set itself, and it produces data and temporary artifacts that support decision making for
 future iterations.
 
 ## The pattern
@@ -35,8 +35,8 @@ The differences:
 
 - The plan names the spec of the spike iteration below its heading.
 - The plan lists the questions as questions, one per line.
-- Then the plan lists the strategies for gathering data or building prototypes, and which result would
-  move the human's decision which way.
+- Then the plan lists the strategies for gathering data or building prototypes, and which result
+  moves the human's decision which way.
 - The plan records the results next to the questions, so the archived plan reads as question →
   answer → consequence.
 - The plan carries what the spike leaves unanswered, so the next iteration knows which questions are
@@ -51,8 +51,8 @@ The scope holds one scratch folder for throwaway code, named in `artifacts.md`.
   name keeps cleanup unambiguous.
 - The agent SHOULD create a `.gitignore` in the scratch folder that ignores the folder's contents.
   *Why:* a scratch file that slips into a commit outlives the iteration it was thrown away with.
-- The harness deletes all the folder's contents when the iteration ends. A scope switch keeps the
-  folder, because the resume has to find the workbench. A missing folder is not an error.
+- When the iteration ends, the harness deletes all the folder's contents. A scope switch keeps the
+  folder, because the resume has to find the scratch folder. A missing folder is not an error.
 
 ## Archiving the spec
 
