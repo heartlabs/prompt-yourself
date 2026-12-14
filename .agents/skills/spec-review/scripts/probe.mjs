@@ -19,6 +19,8 @@
  *        [--escape "if necessary|where possible"] [--why "*Why:*"]
  *        [--pointer "*See also:*"] [--dup 0.6] [--long-line 100]
  *
+ * Example lines keep the kind of their section; the duplicates probe skips them.
+ *
  * Probes: params files outline sentences keywords why pointers emphasis
  *         escape tense passive pronouns condition glossary rule-refs
  *         markdown duplicates
@@ -111,10 +113,13 @@ const referenceFiles = (() => {
   }, ['README.md', 'glossary.md']);
   return Array.isArray(v) ? v : String(v).split(',').map((s) => s.trim());
 })();
-const whyLabel = param('why-line label', 'why', () => {
-  const f = findInSpec(/labell?ed\s+`([^`]+)`/i);
-  return f && { value: f.m[1], line: f.line, rule: f.rule };
-}, '*Why:*');
+// A label is read from the sentence that names its line kind ("why-line", "example line").
+function labelFor(kind) {
+  const re = new RegExp(`${kind}[^.]*?labell?ed\\s+\`([^\`]+)\``, 'i');
+  return () => { const f = findInSpec(re); return f && { value: f.m[1], line: f.line, rule: f.rule }; };
+}
+const whyLabel = param('why-line label', 'why', labelFor('why-line'), '*Why:*');
+const exampleLabel = param('example line label', 'example', labelFor('example line'), null);
 const pointerFormat = param('pointer line format', 'pointer', () => {
   const f = findInSpec(/reading\s+`([^`]+)`/i);
   return f && { value: f.m[1], line: f.line, rule: f.rule };
@@ -205,6 +210,7 @@ for (const f of mdFiles) {
       return;
     }
     if (t.startsWith(whyLabel)) { flush(); cur = mk('why', n, t); cur.kind = cur.kind === 'ref' ? 'ref' : 'why'; return; }
+    if (exampleLabel && t.startsWith(exampleLabel)) { flush(); cur = mk('example', n, t); return; } // keeps its section's kind
     if (t.startsWith(pointerLabel)) { flush(); blocks.push(mk('pointer', n, t)); return; }
     if (t.startsWith('>')) {
       const c = t.replace(/^>\s?/, '');
@@ -408,7 +414,7 @@ if (want('emphasis')) {
     for (const m of stripped.matchAll(/(?<![*\w`])\*(?!\*)([^*\n]+?)\*(?![*\w])/g)) {
       if (inRanges(m.index, b.code)) continue;
       const lbl = `*${m[1]}*`;
-      if (lbl === whyLabel || lbl === pointerLabel) continue;
+      if (lbl === whyLabel || lbl === pointerLabel || lbl === exampleLabel) continue;
       line(`${b.file}:${lineAt(b, m.index)}  italic "${m[1]}"  [${b.kind}]`);
     }
   }
@@ -526,7 +532,7 @@ if (want('duplicates')) {
   section('duplicates', `sentence pairs with token overlap >= ${dupThreshold} (candidates for a fact stated twice)`);
   const stop = new Set('a an the of to in on for and or is are be by with that this it its as at from no not every each one any only than then there their they them when while if into out over under can does do has have was were will would s'.split(' '));
   const toks = (s) => new Set(s.toLowerCase().replace(/[`*_[\]()]/g, ' ').split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !stop.has(w)).map((w) => (w.length > 4 ? w.replace(/(es|s)$/, '') : w)));
-  const pool = allSentences.filter((s) => s.block.kind !== 'non-req' && s.block.type !== 'pointer').map((s) => ({ s, t: toks(s.text) })).filter((x) => x.t.size >= 4);
+  const pool = allSentences.filter((s) => s.block.kind !== 'non-req' && s.block.type !== 'pointer' && s.block.type !== 'example').map((s) => ({ s, t: toks(s.text) })).filter((x) => x.t.size >= 4);
   const pairs = [];
   for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
     const A = pool[i].t; const B = pool[j].t; let inter = 0; for (const w of A) if (B.has(w)) inter++;

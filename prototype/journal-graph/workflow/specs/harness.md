@@ -117,10 +117,10 @@ command the human has not approved.
   anything outside what the state allows. The human approves or denies the request. After the
   human approves, the harness runs the command.
 - The human approves or denies with a single key.
-- The agent SHOULD use the request only for what the read-only tools cannot give. A network request
-  and the list of running processes are examples.
+- The agent SHOULD use the request only for what the read-only tools cannot give.
   *Why:* the human has to understand the command before approving, and the agent cannot progress
   until the human decides.
+  *Example:* a network request, or the list of running processes.
 - The agent SHOULD NOT use the request to modify files.
   *Why:* modifying files is what the approval exists to prevent.
 - Before asking, the agent SHOULD finish the main part of the turn's work. The human then knows an

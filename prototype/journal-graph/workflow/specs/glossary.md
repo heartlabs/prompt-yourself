@@ -14,6 +14,7 @@ that states what that thing must do. [`spec.md`](./spec.md) rules 3–5 govern t
 | blocked session | A session in `S1` of a scope whose open iteration another session owns. | [`workflow.md`](./workflow.md) |
 | defect | A violation of a rule of the spec of specs, or a contradiction, found in a spec. | [`spec.md`](./spec.md) |
 | event | An input the workflow responds to, written `<actor>: <name>`; each event acts on exactly one of a scope's state, the session or the plugin. | [`workflow.md`](./workflow.md) |
+| example line | A paragraph labelled `*Example:*` that shows one case of the rule before it. | [`spec.md`](./spec.md) rule 8 |
 | gate | The set of criteria a row's event meets before the event passes. | [`workflow.md`](./workflow.md) |
 | guard | The `MUST` criteria of a gate, which the harness checks. | [`workflow.md`](./workflow.md) |
 | harness | The agent harness that enforces the workflow and controls the AI agent. | [`harness.md`](./harness.md) |

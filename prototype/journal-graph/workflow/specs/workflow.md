@@ -375,8 +375,9 @@ boundary rests on `S4`'s rule, not on a sandbox.
 
 ### What a scope holds
 
-- A scope holds at most one open iteration. A session MAY own an open iteration in each scope at the
-  same time. `S4` in the project scope beside `S3` in the workflow scope is a legal pair.
+- A scope holds at most one open iteration.
+- A session MAY own an open iteration in each scope at the same time.
+  *Example:* `S4` in the project scope beside `S3` in the workflow scope.
 - An iteration id never repeats inside the scope.
 
 ### A blocked session

@@ -132,6 +132,11 @@ These rules bind both requirement- and non-requirement sections:
    non-requirement section or a why-line may ever be formulated or interpreted as a rule or
    requirement.
 
+   An example line is one paragraph, labelled `*Example:*`, that follows a rule or the rule's why-line.
+   An example line is part of the requirement section, and the case the example line shows holds.
+   An example line adds no requirement beyond the rule it illustrates. 
+   An example line does not count towards duplicating the fact it illustrates.
+   *Why:* Example lines are needed for specs to support binding examples without violating rule 18.
 9. A sentence holds at most 25 words.
 10. A requirement file may not link to another spec except via pointer lines. A
    pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
