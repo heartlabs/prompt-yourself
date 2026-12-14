@@ -21,6 +21,18 @@ two scopes it runs in.
 
 *See also:* [Spec of specs](./spec.md)
 
+## About
+
+Five words carry the relations in this file, and this file defines them.
+
+- **Own** — whose it is, or who is answerable for it. A session owns the open iteration, and a
+  state's owner is the human, the agent or both.
+- **Hold** — where it is and how many: a scope holds iterations, and an iteration holds a plan and an
+  id.
+- **Open** — an iteration is open from its start until its end.
+- **Current** — a session works in one scope at a time, its current scope.
+- **Other** — the other scope is the scope the session is not in.
+
 ## States
 
 ### About
@@ -75,16 +87,11 @@ on an alignment issue.
 - The agent MAY modify any `.md` file directly under the current scope's `specs/`, create one, and
   read anything.
 - The agent MUST NOT delete a spec.
-- The agent MUST NOT modify a file outside `specs/`.
+- The agent MUST NOT modify any other file.
 - The agent complies with every requirement of the spec of specs for every edit.
-- The agent SHOULD write only what the human agreed.
-  *Why:* the spec records the human's decisions, not the agent's.
 - The agent SHOULD ask instead of deciding a detail on the human's behalf.
   *Why:* a decision the agent takes alone enters the spec as a requirement nobody agreed.
-- The agent SHOULD NOT state how the code works.
-  *Why:* how the code works is the plan's to decide, and the spec outlives the code.
-- The human MAY modify a spec by hand: the spec is the only artifact that the human and the
-  agent both modify.
+- The human MAY modify a spec by hand.
 - The agent SHOULD check for a hand edit at the start of every turn.
   *Why:* `S2` is the only state where the human and the agent both modify the same files. A missed
   edit means the agent works from a stale spec.
@@ -125,12 +132,13 @@ human does not review the plan.
   state the session does not hold.
 - The agent SHOULD follow the plan.
   *Why:* otherwise the work from `S3` would have been meaningless.
-- The agent SHOULD NOT modify any spec. The agent SHOULD NOT add or clean up what the plan does not
-  contain.
+- The agent SHOULD NOT modify any spec.
+  *Why:* the spec was agreed in `S2`, and an edit in `S4` escapes the human's review.
+- The agent SHOULD NOT add or clean up what the plan does not contain.
   *Why:* the plan exists to prevent unplanned work in the first place.
 - When the agent cannot follow the plan or a new finding invalidates the plan, the agent SHOULD
   fire `agent: plan wrong`.
-  A plan the agent cannot follow is what needs fixing.
+  *Why:* a plan the agent cannot follow is what needs fixing.
 
 ### S5 QUICK
 
@@ -144,7 +152,8 @@ or a cosmetic bug.
 #### Rules
 
 - The agent MAY chat and read the repository.
-- The agent MUST NOT modify any file: a quick pass produces no artifact.
+- The agent MUST NOT modify any file.
+  *Why:* a quick pass produces no artifact.
 - When the change needs a spec or plan change, the agent SHOULD hand the decision back to the
   human.
   *Why:* a quick pass that changes the spec has already left the quick pass.
@@ -194,7 +203,8 @@ reflection part, with journaling, is future work outside this spec.
 
 #### Rules
 
-- The agent MUST NOT act in `S7`: the state asks the agent nothing.
+- The agent MUST NOT act in `S7`.
+  *Why:* the state asks the agent nothing.
 - `S7` routes no chat: `human: back to aligning` is its only transition.
 
 ## Transitions
@@ -230,6 +240,7 @@ event pass. The actions run on the way. A dash means no gate or no action.
   The transition table above holds the events that act on a scope's state.
 - `harness.md` holds the session events, and `pi-plugin.md` holds the plugin events. Neither kind
   moves a scope's state.
+- A new session starts in `S1` in both scopes, with the project scope current.
 - **Transitions** — a session MUST change a scope's state only along a row of the transition table.
 - `Active` is the superstate of `S2` to `S6`. A row from `Active` applies in each of those states.
 - When no row from the current state carries the event, the workflow refuses the event.
@@ -251,6 +262,7 @@ the criterion becomes a `MUST`, and the gate refuses the event on its own.
 ### Rules
 
 - A gate is the set of criteria that a row's event meets before the event passes.
+- Every criterion of a gate carries a keyword.
 - The `MUST` criteria of a gate form its guard. While a criterion of the guard fails, the harness
   refuses the event.
 - Before the agent fires an event, the agent SHOULD check every `SHOULD` criterion of the event's
@@ -303,6 +315,8 @@ the criterion becomes a `MUST`, and the gate refuses the event on its own.
 - **abandon iteration** — when the session owns the scope's open iteration, the harness marks the
   plan `> abandoned <date>` and ends the iteration. Otherwise the action does nothing.
 - When an iteration ends, the harness archives the plan of the iteration.
+- When an iteration ends, the harness runs the spike cleanup of `spike-iterations.md`.
+  Without a spike brief or a scratch folder, the cleanup does nothing.
 
 ## Iterations
 
@@ -320,15 +334,6 @@ archive and the human's hand-test of a planned change.
 
 An iteration is what keeps two sessions out of each other's way.
 
-### About
-
-Three words carry the relations in this file. **Own** — whose it is, or who is answerable for it. A
-session owns the open iteration, and a state's owner is the human, the agent or both. **Hold** — where
-it is and how many: a scope holds iterations, and an iteration holds a plan and an id. **Open** — an
-iteration is open from its start until its end.
-
-A scope holds its iterations; the open one is owned by one session.
-
 ### Rules
 
 - Only the actions `start iteration`, `complete iteration` and `abandon iteration` start or end an
@@ -341,8 +346,6 @@ A scope holds its iterations; the open one is owned by one session.
 - A quick pass is no iteration: a quick pass holds no id and no plan.
 - A quick pass blocks no session.
 - A session is always in exactly one state per scope.
-- A session MAY work on one iteration after the other.
-- Sessions in some states own no iteration.
 
 ## Scopes
 
@@ -351,8 +354,6 @@ A scope holds its iterations; the open one is owned by one session.
 A project is maintained in two tracks: the project itself, and the workflow that governs it. A
 single command switches the session between the two, so the workflow is maintained in the same
 session as the project. Each track is a **scope**: the project scope and the workflow scope.
-
-A session works in one scope at a time, its current scope; the other scope is the one it is not in.
 
 `workflow/` belongs to the workflow scope: the boundary between the two tracks is what the second
 scope is for. Nothing enforces the boundary, because `S4`, `S4Q` and repair mode have free shell access; the

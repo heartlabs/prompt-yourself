@@ -5,6 +5,10 @@ How to write a spec: what one is for, which words carry obligation, and the styl
 rules obey. This file holds no project-specific content, so it applies to any project that borrows
 its definition, and to itself.
 
+Two general words carry a narrow meaning in this file. **Rule** — one sentence of a requirement
+section, stating one requirement. **System** — whatever enforces the rules; in an agentic project,
+the harness.
+
 ## Context
 In agentic coding the human needs to unambiguously tell the agent what they care about and what they want to achieve exactly. At the same time they want the agent to make most decisions on its own, and to be as useful as possible.
 
@@ -23,7 +27,8 @@ This format lets both agent and human find, maintain and define requirements. It
 
 - A spec set is the complete and single source of truth for the requirements and expectations of the project as it stands.
 - A spec states what is true when the work is done, never how to build what the spec describes.
-- A spec records each decision the human makes and its reason, so a later reader can look it up.
+- A spec records each decision the human makes, and the reason where the human gives one, so a later
+  reader can look the decision up.
 - The agent edits a spec only for a change the human explicitly requests, or for a defect fix that
   leaves the meaning unchanged. A spec does not record
   a decision the human is indifferent to.
@@ -32,8 +37,9 @@ This format lets both agent and human find, maintain and define requirements. It
 - Anything a spec does not state is not a requirement, and the agent MAY change it at will. The
   agent SHOULD report, in the same turn, a change that alters behaviour.
   *Why:* Unreported, the human finds the change in the work instead of in the spec.
-- A spec SHOULD NOT contain historical information that is not relevant to the project as it stands. Once a
-  requirement becomes irrelevant the agent deletes it without a trace.
+- A spec SHOULD NOT contain historical information that is not relevant to the project as it stands. When a change
+  the human requests makes a requirement irrelevant, the agent deletes the requirement without a
+  trace.
   *Why:* history in a spec reads as a current requirement.
 
 ## Conventions
@@ -82,11 +88,12 @@ by a sentence below the heading.
 
    Every other spec is a requirement file by definition.
 3. The glossary defines every load-bearing term once. The edit that introduces a new load-bearing
-   term adds it to the glossary.
+   term adds it to the glossary. Some terms name something outside the spec set and appear in one file
+   only. Such a term needs no glossary row: that file says what the term names at its first mention.
    *Why:* A single ubiquitous language keeps the spec disciplined and makes each term easy to look up.
 4. A spec that uses a term in another sense is a defect. No synonym stands in for a term.
-5. A verb or an adjective names an action or a property of a load-bearing term. The spec defines such a
-   word in the file whose rules use it, at its first mention. A trivial meaning needs no separate
+5. A verb or an adjective names an action or a property of a load-bearing term. The file that owns
+   the term defines such a word, at its first mention. Other files use the word without defining it. A trivial meaning needs no separate
    sentence: the first mention is the definition. No synonym may exist for the same action or
    property, and one word may not carry two meanings.
    *Why:* For example, "deleting" a file and "removing" a file read as two different actions, where
@@ -125,7 +132,7 @@ These rules bind both requirement- and non-requirement sections:
    non-requirement section or a why-line may ever be formulated or interpreted as a rule or
    requirement.
 
-9. No sentence over 25 words.
+9. A sentence holds at most 25 words.
 10. A requirement file may not link to another spec except via pointer lines. A
    pointer line is one line reading `*See also:* [Title](./file.md)` and nothing else,
    where `Title` is the title of the linked file.
@@ -136,30 +143,34 @@ These rules bind both requirement- and non-requirement sections:
     requirement matters or what skipping it costs.
 12. A constraint is not a permission: "at most one open request per client", never "is allowed up
     to one".
-13. No escape clause: *if necessary*, *where possible*, *as appropriate*, *if practicable*,
+13. A rule holds no escape clause: *if necessary*, *where possible*, *as appropriate*, *if practicable*,
     *ideally*, *try to*, *prefer*.
-14. One rule per sentence.
-15. Active voice, with the acting subject named: "the server closes the socket", not "the socket
-    is closed".
-16. No pronoun whose noun is outside the sentence: repeat the noun. A demonstrative, an expletive
+14. A sentence states at most one rule.
+15. A rule uses the active voice and names the acting subject: "the server closes the socket", not
+    "the socket is closed".
+16. A pronoun refers to a noun in its own sentence; otherwise the sentence repeats the noun. A demonstrative, an expletive
     or a possessive whose noun is in the same sentence MAY stay.
 17. The condition comes first, the action second.
 18. A fact has one home in the spec set, and one file owns it. A fact stated twice, in one file or
     across two, is a defect. Two rules that contradict each other are a defect.
 19. The spec states the outcome of every event it covers: accepted, ignored or refused. Silence about
     one is a defect.
-20. No implementation noun in a rule: no framework name, no function name, no table name. An
+20. A rule holds no implementation noun: no framework name, no function name, no table name. An
     interface name, such as the name of a tool, a command or a key, MAY appear.
-21. Bold only for a defined term, a label and `*Why:*`.
-22. Present tense only.
-23. Every requirement SHOULD have a test in the codebase that names the requirement in a code
-    comment.
+21. Bold marks only a defined term or a label.
+22. A rule uses the present tense only.
+23. A test SHOULD cover every requirement. A test names each requirement it covers by file
+    and quoted words, per sentence or per paragraph.
+    - A requirement on the system has a test of the behaviour.
+    - A requirement on the agent has a test that checks the prompt text carrying the requirement.
+    - The spec review covers a requirement on a spec.
+
     *Why:* A test per requirement, rather than per implementation detail, keeps the codebase from
     drifting from the spec. Such a test found later names what it tests.
 
 #### Non-requirement sections
 
-24. A why-line is one line, labelled `*Why:*`, placed after the rule it explains, and never
+24. A why-line is one paragraph, labelled `*Why:*`, placed after the rule it explains, and never
     load-bearing.
 25. A section headed `Context` holds what the reader needs to know about the subject beyond the
     rules: the problem, the constraints, the reasons. A sentence there never states or implies a

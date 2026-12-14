@@ -4,7 +4,7 @@
 
 The (agent) harness is the instance that controls the agent and enforces and supports the workflow. This file sits between the abstract workflow definition and its concrete implementation as a pi plugin. That separation keeps the concerns of the spec set clean and stops pi's API and its specific terms from leaking through the whole spec. It also keeps the door open for future implementations for other coding agents.
 
-No rule in this file refers to pi or to any detail of its API or functionality. The file is written independently of the specific agent that implements it. It is concerned with the management of an AI agent and its sessions, context, custom tools, permissions and the like. Tool names this file defines are harness-level: every harness implements them under these names.
+No rule in this file refers to pi or to any detail of its API or functionality. The file is written independently of the specific agent that implements it. It is concerned with the management of an AI agent and its sessions, context, custom tools, permissions and the like.
 
 *See also:* [Workflow](./workflow.md)
 
@@ -14,9 +14,8 @@ No rule in this file refers to pi or to any detail of its API or functionality. 
 
 ### Context
 
-Two sessions must agree on who owns an iteration, across separate harness instances and separate
-processes. The agreement must survive the termination or restart of the harness, and a restart of
-the device it runs on.
+Two sessions agree on who owns an iteration, across separate harness instances and separate
+processes.
 
 ### Rules
 
@@ -24,7 +23,10 @@ the device it runs on.
 - Only the owning session changes the open iteration.
 - Only the workflow ends an open iteration. A crash, a restart, a lost session and a scope switch
   leave the open iteration open.
-- A session's current scope and the session's state in each scope survive a restart of the harness.
+- The open iteration of each scope and its owner survive the end of the harness. Both also survive
+  a restart of the harness or of the device.
+- A session's current scope and the session's state in each scope survive a restart of the harness
+  and a restart of the device.
 
 ## What the agent sees
 
@@ -34,14 +36,15 @@ the device it runs on.
 - The section tells the agent the current state, what that state allows and when to move to the next
   state.
 - The section names the current scope, its root and the other scope with its state and iteration.
-- The agent MAY retrieve the same information explicitly via the `workflow_state` tool.
+- The `workflow_state` tool returns the same information as the state section.
+- Every harness implements the tools of this file under the names this file gives them.
 
 ## Event input
 
 ### Rules
 
-- While a turn runs, the harness ignores every human event except `human: repair`. The human sends
-  such events after the turn ends.
+- While a turn runs, the harness ignores every human event except `human: repair`.
+  *Why:* the human sends an event after the turn ends, when the agent no longer acts.
 - When a human event changes nothing, the harness sends a notification to the human.
 - For every refused event, the harness gives a reason that names the failed criterion of the gate,
   or the missing row or condition.
@@ -81,20 +84,18 @@ human works in. No session event moves a scope's state.
 
 ### Rules
 
-- The harness announces the new state to the human and to the agent for every accepted event that
-  changes state.
-- The announcement is the transition message: one line, naming the new state and what to do, or not
-  to do, there.
+- For every accepted event of any event table, the harness announces the outcome to the human and
+  to the agent.
+- The announcement is the transition message: one line, naming the new state or mode and what to
+  do, or not to do, there.
 - The line enters the transcript and the model context.
 
 ## Notifications
 
 ### Rules
 
-- A notification reaches the human only: the notification enters neither the transcript nor the model
-  context.
-- The harness sends a notification once, at the moment the condition appears, and not again while
-  the condition holds.
+- A notification reaches the human only. The notification enters neither the transcript nor the
+  model context.
 - An agent action never triggers a notification.
 
 ## The write gate
@@ -120,8 +121,8 @@ command the human has not approved.
   and the list of running processes are examples.
   *Why:* the human has to understand the command before approving, and the agent cannot progress
   until the human decides.
-- The agent SHOULD NOT use the request to modify files: modifying files is what the gate exists to
-  prevent.
+- The agent SHOULD NOT use the request to modify files.
+  *Why:* modifying files is what the approval exists to prevent.
 - Before asking, the agent SHOULD finish the main part of the turn's work. The human then knows an
   answer follows shortly after approving.
 

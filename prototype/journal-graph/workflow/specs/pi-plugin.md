@@ -42,7 +42,7 @@ and of the plugin events.
 
 ### The `S7` selector
 
-- In `S7` the selector offers the state's only transition, `human: back to aligning`, beside a
+- The selector is a pi dialog that lists choices. In `S7` the selector offers the state's only transition, `human: back to aligning`, beside a
   switch to the other scope.
 - When the workflow refuses an event in `S7`, the selector opens again.
 - While the selector shows, the selector owns the input, so chat is unavailable rather than discouraged.
@@ -60,8 +60,9 @@ and of the plugin events.
 - `/proceed` has a key: `⌘P` (`super+p`), with `⌃⌥P` (`ctrl+alt+p`) registered beside it as the
   fallback.
 - The key has the same effect as typing `/proceed` without arguments.
-- Immediately after the state change, the plugin sends the text in the input as a user message.
-- The human MAY therefore answer and move the machine in the same turn.
+- Immediately after the state change, the plugin sends the text in the input as a user message,
+  pi's message type for text the human typed.
+  *Why:* the human answers and moves the machine with one key.
 - When the state does not move, the text stays in the input untouched.
 - When the destination has chat disabled, the text also stays.
 - An empty or whitespace-only input sends no user message.
@@ -96,8 +97,7 @@ off and on again.
 
 ### Rules
 
-- A read-only tool the human configured stays the human's. The plugin does not take the tool away
-  where the shell is free.
+- The plugin never removes a read-only tool the human configured.
 
 ## Message types
 
@@ -105,15 +105,15 @@ off and on again.
 
 - A user message is only ever text the human typed and submitted, exactly as written, with nothing
   added.
-- Everything the plugin says is a displayed custom message, the transition message included. The one
-  exception is the input text the key sends.
+- Everything the plugin says, other than a notification, is a displayed custom message, the
+  transition message included. The one exception is the input text the key sends.
 
 ## Where the stored data lives
 
 ### Rules
 
-- The plugin stores the open iteration of each scope outside the repository, in
-  `<agent-dir>/workflow/<project-slug>.<scope>.json`: one file per scope.
+- The plugin stores the open iteration of each scope outside the repository, one file per scope,
+  at the path `artifacts.md` names.
 - The plugin stores what `harness.md` keeps across a restart for each session in pi's session file,
   one entry per session.
 
