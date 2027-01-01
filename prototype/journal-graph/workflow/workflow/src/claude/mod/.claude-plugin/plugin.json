@@ -1,0 +1,7 @@
+{
+	"name": "workflow",
+	"version": "0.1.0",
+	"description": "The workflow of this project as a state machine: it says where the agent is and what the agent may touch there",
+	"author": { "name": "prompt-yourself" },
+	"types": "./types/index.d.ts"
+}

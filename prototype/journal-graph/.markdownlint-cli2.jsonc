@@ -1,0 +1,17 @@
+{
+  // Markdown lint for the workflow spec set. Run: npm run lint:md
+  "config": {
+    "default": true,
+    // Wrap prose at 100 characters; tables and code blocks may run longer.
+    "MD013": { "line_length": 100, "tables": false, "code_blocks": false },
+    // Rules continue on lines indented under their list item.
+    "MD007": { "indent": 2 },
+    // Every section repeats the headings Context, About and Rules.
+    "MD024": { "siblings_only": true },
+    // Numbered rules keep their own numbers across sections.
+    "MD029": false,
+    // A why-line or example line directly under a list item is intended.
+    "MD032": false
+  },
+  "globs": ["workflow/*/specs/**/*.md"]
+}

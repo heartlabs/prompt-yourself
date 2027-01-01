@@ -1,0 +1,18 @@
+{
+  "name": "spec-of-specs",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "How to write a spec, and the tools for the work on a spec set (see README.md)",
+  "scripts": {
+    "check-specs": "node src/check.ts",
+    "spec-coverage": "node test/support/spec-coverage.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.9.2",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+out/
+out-*/
+.env
+.env.local
+sample-journal/
+*.log
+.DS_Store
+ui/dist/
+sample-journal-25/
+/archive/
+logs/
+.claude/settings.local.json

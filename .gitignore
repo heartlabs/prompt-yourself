@@ -1,0 +1,19 @@
+# Throwaway local demo (see demo/README.md)
+/demo/
+
+node_modules/
+.env
+dist/
+.DS_Store
+
+# Added by cargo
+/target
+
+# Obsidian plugin build outputs
+obsidian-plugin/main.js
+obsidian-plugin/src/core_wasm.js
+obsidian-plugin/src/core_wasm_bg.wasm
+obsidian-plugin/src/core_wasm.d.ts
+obsidian-plugin/data.json
+obsidian-plugin/node_modules/
+obsidian-plugin/styles.css

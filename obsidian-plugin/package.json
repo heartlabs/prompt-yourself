@@ -1,0 +1,16 @@
+{
+  "name": "prompt-yourself-obsidian-plugin",
+  "version": "1.0.10",
+  "private": true,
+  "description": "Build dependencies for the Prompt Yourself Obsidian plugin",
+  "scripts": {
+    "build": "node build.js",
+    "dev": "node build.js --watch",
+    "release": "../scripts/release.sh",
+    "release:beta": "../scripts/release.sh --beta"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1",
+    "obsidian": "^1.8.7"
+  }
+}

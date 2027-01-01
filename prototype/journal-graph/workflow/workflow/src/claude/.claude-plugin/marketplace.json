@@ -1,0 +1,5 @@
+{
+	"name": "prompt-yourself",
+	"owner": { "name": "prompt-yourself" },
+	"plugins": [{ "name": "workflow", "source": "./mod", "description": "The workflow of this project as a state machine" }]
+}

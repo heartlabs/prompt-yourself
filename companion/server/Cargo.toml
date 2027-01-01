@@ -1,0 +1,38 @@
+[package]
+name = "companion-server"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal push-notification backend for Prompt Yourself: Companion. Stores one user's schedule + push subscriptions and fires Web Push on time. Reflection content NEVER touches this server."
+
+# Standalone workspace: the repo root has its own [workspace] and this crate
+# keeps its own Cargo.lock (it is not a member of the root workspace).
+[workspace]
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tower-http = { version = "0.5", features = ["fs", "cors"] }
+# web-push 0.11 carries the push host's response body in its errors
+# (WebPushError::Other(ErrorInfo) with the raw body preserved), so a 403
+# {"reason":"BadJwtToken"} is visible instead of a bare Other("403").
+web-push = { version = "0.11", default-features = false, features = ["hyper-client"] }
+chrono = "0.4"
+base64 = "0.22"
+p256 = { version = "0.13", features = ["ecdh"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[dev-dependencies]
+# Only for tests: parse_response takes http 0.2's StatusCode.
+http = "0.2"
+
+# Cross-compiling to a static Linux binary (x86_64-unknown-linux-musl) needs
+# OpenSSL built for that target: web-push pulls in openssl-sys via native-tls,
+# and there is no system OpenSSL for a foreign target. Vendoring builds it
+# from source using the cross C compiler (zig). macOS/CI builds are untouched.
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+openssl-sys = { version = "0.9", features = ["vendored"] }
+
+[profile.release]
+strip = true
