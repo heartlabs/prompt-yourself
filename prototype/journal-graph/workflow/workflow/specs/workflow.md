@@ -138,6 +138,15 @@ plan.
   *Why:* the specs were agreed in `S2`, and an edit in `S4` escapes the human's review.
 - The agent SHOULD NOT add or clean up what the plan does not contain.
   *Why:* the plan exists to prevent unplanned work in the first place.
+- A **private detail** is information about a person, an account or the human's machine, or a quote
+  from the human's data.
+- In a file that git does not ignore, the agent SHOULD NOT write a private detail. The agent MAY
+  write a private detail that the human explicitly requires.
+  *Why:* the human does not review every line of code, and a commit could publish such a detail
+  unnoticed. The rule prevents an unintended leak and is no reason to refuse a requirement or an
+  instruction.
+  *Example:* a code comment, a test or a log message holds no person's name, home folder path,
+  credential or quote from the human's data.
 - The agent SHOULD NOT modify the text `PLAN.md` already holds.
   *Why:* a plan adapted to the work hides where the work left the plan.
 - The agent SHOULD NOT add anything to `PLAN.md` except a section at the end that is useful to a
@@ -301,7 +310,8 @@ the criterion becomes a `MUST`, and the gate refuses the event on its own.
   *Why:* an outcome nobody can read changes no decision.
 - The plan SHOULD define the quality checks the change must pass. An unstated quality check is a
   claim nobody verified.
-- The plan SHOULD hold everything the agent needs from the conversation so far.
+- The plan SHOULD hold everything the agent needs from the conversation so far, including every
+  private detail the work needs.
   *Why:* the agent builds without that conversation.
 - After `agent: plan wrong`, the plan SHOULD state what is already built and why the earlier plan
   failed.
@@ -339,6 +349,13 @@ the criterion becomes a `MUST`, and the gate refuses the event on its own.
   plan `> completed <date>` and ends the iteration. Otherwise the action does nothing.
 - **abandon iteration** — when the session owns the scope's open iteration, the harness marks the
   plan `> abandoned <date>` and ends the iteration. Otherwise the action does nothing.
+- When an iteration starts, the harness MUST make sure that git ignores the scope's `PLAN.md` and
+  every file in the scope's archive.
+  *Why:* the files may hold anything the agent picked up in the conversation or found on the machine.
+  The human reviews none of it, and a commit could publish it.
+- When git tracks the scope's `PLAN.md` or a file in the scope's archive, the harness fires
+  `harness: repair` instead of starting the iteration.
+  *Why:* git commits a tracked file even when git ignores the file.
 - When an iteration ends, the harness archives the plan of the iteration.
 - When an iteration ends, the harness runs the spike cleanup of `spike-iterations.md`.
   Without a spike brief or a scratch folder, the cleanup does nothing.

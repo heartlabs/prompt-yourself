@@ -186,6 +186,80 @@ plainTest("a stored file that cannot be interpreted is an error, never an absent
 	assert.deepEqual(readStored(join(project.base, "missing.json")), { open: null, lastId: 0 });
 });
 
+// ---- Git ----------------------------------------------------------------------------------------
+
+specTest(
+	"after the start, git ignores the plan and every archived file, in both scopes",
+	[covers("workflow.md", "When an iteration starts, the harness MUST make sure that git ignores the scope's `PLAN.md` and every file in the scope's archive.")],
+	() => {
+		project.initGit();
+		for (const [scope, root, specs] of [["project", "", "specs"], ["workflow", "workflow/", "workflow/workflow/specs"]] as const) {
+			const paths = project.paths(scope);
+			assert.equal(startIteration(paths, ME, NOW).kind, "started");
+			assert.equal(project.read(`${root}.gitignore`), "/PLAN.md\n/archive/\n");
+			assert.ok(project.has(`${root}PLAN.md`) && !project.untracked().includes(`${root}PLAN.md`));
+			project.write(`${specs}/edge-spike.md`, "brief");
+			assert.deepEqual(endIteration(paths, 1, "completed", NOW), { kind: "ended" });
+			assert.ok(project.has(`${root}archive/PLAN-1.md`) && project.has(`${root}archive/edge-spike.md`));
+			assert.deepEqual(project.untracked().filter((file) => file.startsWith(`${root}archive/`)), []);
+			assert.ok(project.untracked().includes("src/code.ts"), "nothing else is ignored");
+		}
+	},
+);
+
+plainTest("entries that exist already, also in a parent folder, are enough: no ignore file is written", () => {
+	project.initGit();
+	const entries = "/PLAN.md\n/archive/\n/workflow/PLAN.md\n/workflow/archive/\n";
+	project.write(".gitignore", entries);
+	for (const scope of ["project", "workflow"] as const) assert.equal(startIteration(project.paths(scope), ME, NOW).kind, "started");
+	assert.equal(project.read(".gitignore"), entries);
+	assert.ok(!project.has("workflow/.gitignore"));
+});
+
+plainTest("an existing ignore file keeps its content and gets only what is missing, at its end", () => {
+	for (const [before, after] of [
+		["node_modules/", "node_modules/\n/PLAN.md\n/archive/\n"],
+		["/archive/\n", "/archive/\n/PLAN.md\n"],
+		["/PLAN.md\n/archive/\n!PLAN.md\n", "/PLAN.md\n/archive/\n!PLAN.md\n/PLAN.md\n"],
+	] as const) {
+		project.remove();
+		project = new Project();
+		project.initGit();
+		project.write(".gitignore", before);
+		assert.equal(start().kind, "started");
+		assert.equal(project.read(".gitignore"), after);
+		assert.ok(!project.untracked().includes("PLAN.md"));
+	}
+});
+
+plainTest("a start that fails after the entries were written takes them back", () => {
+	project.initGit();
+	const fail = () => {
+		assert.ok(project.read(".gitignore").endsWith("/PLAN.md\n/archive/\n"), "written before the failure");
+		throw new Error("disk full");
+	};
+	for (const before of [null, "node_modules/"]) {
+		if (before !== null) project.write(".gitignore", before);
+		assert.equal(startIteration(project.paths(), ME, NOW, fail).kind, "failed");
+		assert.ok(!project.has("PLAN.md"));
+		assert.equal(project.has(".gitignore") ? project.read(".gitignore") : null, before);
+	}
+});
+
+plainTest("outside a git repository an iteration starts and writes no ignore file", () => {
+	assert.equal(start().kind, "started");
+	assert.ok(!project.has(".gitignore"));
+});
+
+plainTest("a git that fails for another reason fails the start, with git's message", () => {
+	project.initGit();
+	writeFileSync(join(project.base, "repository/config"), "[broken");
+	const before = project.snapshot();
+	const result = start();
+	assert.ok(result.kind === "failed" && /bad config/.test(result.cause), JSON.stringify(result));
+	assert.deepEqual(project.snapshot(), before);
+});
+
 // ---- The spike cleanup --------------------------------------------------------------------------
 
 specTest(

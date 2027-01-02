@@ -28,6 +28,9 @@ export interface SectionView {
 
 const KEYWORDS = ["The rules below address you as \"the agent\". In them:", ...list(KEYWORD_TEXT)];
 
+/** Repair mode takes over these rules of `S4`, and the agent does not see `S4` there. */
+const PRIVATE_DETAIL_RULES = STATE_TEXT.S4.rules.filter((rule) => rule.includes("private detail"));
+
 export function stateSection(view: SectionView): string {
 	return (view.repair === null ? inState(view) : inRepair(view, view.repair)).join("\n");
 }
@@ -46,7 +49,7 @@ function inRepair(view: SectionView, cause: string): string[] {
 		...KEYWORDS,
 		"",
 		"Rules:",
-		...list(REPAIR_TEXT),
+		...list([...REPAIR_TEXT, ...PRIVATE_DETAIL_RULES]),
 	];
 }
 

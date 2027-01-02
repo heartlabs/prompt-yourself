@@ -24,7 +24,7 @@ function bullets(file: string, section: readonly string[], keep: (block: Block) 
 }
 
 /** Bullets, each followed by its example. */
-function withExamples(file: string, section: readonly string[], keep: (block: Block) => boolean): string[] {
+function withExamples(file: string, section: readonly string[], keep: (block: Block) => boolean = () => true): string[] {
 	const texts: string[] = [];
 	let kept = false;
 	for (const block of sectionBlocks(file, section)) {
@@ -54,7 +54,7 @@ function stateTexts(): Record<string, { purpose: string; rules: string[] }> {
 		if (!purpose) throw new Error(`workflow.md: ${heading} states no purpose`);
 		texts[id] = {
 			purpose: purpose.text.replace("**Purpose** — ", ""),
-			rules: bullets("workflow.md", [heading, "Rules"]),
+			rules: withExamples("workflow.md", [heading, "Rules"]),
 		};
 	}
 	return texts;
@@ -89,7 +89,7 @@ export function generate(): string {
 		[
 			"REPAIR_TEXT",
 			"harness.md, Repair mode: the rules on the agent.",
-			bullets("harness.md", ["Repair mode", "Rules"], aboutAgent),
+			bullets("harness.md", ["Repair mode", "Rules"], (block) => aboutAgent(block) || block.text.includes("private detail")),
 		],
 		[
 			"SPIKE_TEXT",

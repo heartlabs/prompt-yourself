@@ -42,10 +42,13 @@ function view(state: State, options: { scope?: Scope; repair?: string; foreign?:
 /** The heading of a state in workflow.md. */
 const heading = (state: State) => `workflow.md#${state} ${STATE_TABLE[state].name}` as const;
 
+/** The quotes in a generated text: the rule, and the example that follows it. */
+const quotes = (texts: readonly string[]) => texts.flatMap((text) => text.split(/ (?=\*Example:\*)/));
+
 const section = (...args: Parameters<typeof view>) => stateSection(view(...args));
 
 for (const state of STATES.filter((each) => each !== "S4Q")) {
-	specTest(`the state section carries every rule of ${state}`, [prompts(heading(state), ...STATE_TEXT[state].rules)], () => {
+	specTest(`the state section carries every rule of ${state}`, [prompts(heading(state), ...quotes(STATE_TEXT[state].rules))], () => {
 		for (const scope of SCOPES) {
 			for (const rule of STATE_TEXT[state].rules) assert.ok(section(state, { scope }).includes(`- ${rule}`), rule);
 		}
@@ -54,7 +57,7 @@ for (const state of STATES.filter((each) => each !== "S4Q")) {
 
 specTest(
 	"S4Q carries its own rules and those of S4, less the one about plan wrong",
-	[prompts(heading("S4Q"), ...STATE_TEXT.S4Q.rules)],
+	[prompts(heading("S4Q"), ...quotes(STATE_TEXT.S4Q.rules))],
 	() => {
 		const text = section("S4Q");
 		const [left, kept] = [STATE_TEXT.S4.rules.filter((rule) => rule.includes("plan wrong")), STATE_TEXT.S4.rules.filter((rule) => !rule.includes("plan wrong"))];
@@ -93,7 +96,7 @@ specTest(
 	[
 		covers("harness.md", "The section tells the agent the current state, what that state allows and when to move to the next state."),
 		covers("harness.md", "The section names the current scope, its root and its spec sets, and the other scope with its state and iteration."),
-		prompts("workflow.md#The two scopes", ...SCOPE_TEXT.flatMap((text) => text.split(/ (?=\*Example:\*)/))),
+		prompts("workflow.md#The two scopes", ...quotes(SCOPE_TEXT)),
 	],
 	() => {
 		for (const scope of SCOPES) {
@@ -132,6 +135,9 @@ specTest(
 	() => {
 		const text = section("S3", { repair: "the file is broken" });
 		for (const rule of REPAIR_TEXT) assert.ok(text.includes(`- ${rule}`), rule);
+		const details = STATE_TEXT.S4.rules.filter((rule) => rule.includes("private detail"));
+		assert.equal(details.length, 2);
+		for (const rule of details) assert.ok(text.includes(`- ${rule}`), rule);
 		assert.ok(text.includes("Cause: the file is broken."));
 		assert.ok(!text.includes("Rules of S3"));
 	},

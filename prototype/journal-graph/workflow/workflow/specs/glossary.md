@@ -30,6 +30,7 @@ The [spec of specs](../../spec-of-specs/specs/spec.md) explains how to read and 
 | notification | A UI message the harness shows the human, invisible for the agent. | [`harness.md`](./harness.md) |
 | pi plugin | The pi implementation of the harness. | [`pi-plugin.md`](./pi-plugin.md) |
 | plan | Agent-written document outlining the extent and details of an iteration's implementation tasks. | [`workflow.md`](./workflow.md) |
+| private detail | Information about a person, an account or the human's machine, or a quote from the human's data. | [`workflow.md`](./workflow.md) |
 | quality check | A verifiable criterion the plan names. | [`workflow.md`](./workflow.md) |
 | quick pass | A small change done without a plan or spec change of its own. | [`workflow.md`](./workflow.md) |
 | repair mode | A session mode that assists the human in getting the workflow working again, by fixing its implementation or its stored data. | [`harness.md`](./harness.md) |

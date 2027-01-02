@@ -188,6 +188,7 @@ Examples:
 - an open iteration the harness cannot read
 - a failure to persist an open iteration
 - an archive name that is already taken
+- a plan or an archived file that git tracks
 - a session in `S2` or `S3` while another session owns the scope's open iteration
 
 The harness hands such a situation to the human instead of handling each case in code. Premature
@@ -207,6 +208,7 @@ the issue actually comes up.
 - When repair mode ends, the session resumes its current scope in the state the session holds there.
 - In repair mode, the agent MAY modify any file, run any shell command and use any tool the session
   has.
+- The rules of `S4` about a private detail apply in repair mode.
 - The agent SHOULD NOT use repair mode to work on the project.
   *Why:* repair mode skips every gate, so project work there escapes the workflow.
 - Before modifying anything, the agent SHOULD align with the human on the repair.

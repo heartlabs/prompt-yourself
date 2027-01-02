@@ -589,6 +589,39 @@ specTest(
 	},
 );
 
+specTest(
+	"a plan or an archived file that git tracks leads to repair mode instead of an iteration",
+	[covers("workflow.md", "When git tracks the scope's `PLAN.md` or a file in the scope's archive, the harness fires `harness: repair` instead of starting the iteration.")],
+	() => {
+		for (const scope of SCOPES) {
+			const root = scope === "project" ? "" : "workflow/";
+			for (const file of ["PLAN.md", "archive/PLAN-1.md"]) {
+				fresh();
+				project.initGit();
+				project.write(root + file, "old");
+				project.git("add", root + file);
+				// Git still tracks a plan that is gone from the disk.
+				if (file === "PLAN.md") rmSync(project.paths(scope).plan);
+				const open = (id: string) => {
+					const session = new Session(id);
+					if (scope === "workflow") session.fire("human: work on the workflow");
+					return session;
+				};
+				const session = open("me");
+				const { disk, saved } = session.facts();
+				const outcome = session.fire("human: proceed");
+				assert.ok(outcome.kind === "repair" && outcome.cause.includes(file) && outcome.cause.includes("git rm --cached"), `${scope} ${file}`);
+				assert.equal(session.harness.mode, "repair");
+				assert.equal(session.state, "S1");
+				assert.deepEqual([session.facts().disk, session.facts().saved], [disk, saved]);
+
+				project.git("rm", "-q", "--cached", root + file);
+				assert.equal(open("next").fire("human: proceed").kind, "accepted");
+			}
+		}
+	},
+);
+
 plainTest("a failing step hands the situation to repair mode and moves no state", () => {
 	const taken = sessionIn("S6");
 	project.write("archive/PLAN-1.md", "taken");

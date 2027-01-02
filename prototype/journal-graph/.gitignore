@@ -8,6 +8,9 @@ sample-journal/
 .DS_Store
 ui/dist/
 sample-journal-25/
+/PLAN.md
 /archive/
+/workflow/PLAN.md
+/workflow/archive/
 logs/
 .claude/settings.local.json

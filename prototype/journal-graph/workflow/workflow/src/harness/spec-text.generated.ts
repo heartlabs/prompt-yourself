@@ -56,6 +56,8 @@ export const STATE_TEXT = {
 			"The agent SHOULD follow the plan.",
 			"The agent SHOULD NOT modify any spec.",
 			"The agent SHOULD NOT add or clean up what the plan does not contain.",
+			"A **private detail** is information about a person, an account or the human's machine, or a quote from the human's data.",
+			"In a file that git does not ignore, the agent SHOULD NOT write a private detail. The agent MAY write a private detail that the human explicitly requires. *Example:* a code comment, a test or a log message holds no person's name, home folder path, credential or quote from the human's data.",
 			"The agent SHOULD NOT modify the text `PLAN.md` already holds.",
 			"The agent SHOULD NOT add anything to `PLAN.md` except a section at the end that is useful to a later reader of the archive.",
 			"When the agent cannot follow the plan or a new finding invalidates the plan, the agent SHOULD fire `agent: plan wrong`."
@@ -107,7 +109,7 @@ export const GATE_TEXT = {
 		"The agent SHOULD NOT plan beyond the specs.",
 		"For steps that later decisions depend on, the plan SHOULD say what each outcome implies.",
 		"The plan SHOULD define the quality checks the change must pass. An unstated quality check is a claim nobody verified.",
-		"The plan SHOULD hold everything the agent needs from the conversation so far.",
+		"The plan SHOULD hold everything the agent needs from the conversation so far, including every private detail the work needs.",
 		"After `agent: plan wrong`, the plan SHOULD state what is already built and why the earlier plan failed."
 	],
 	"build": [
@@ -139,6 +141,7 @@ export const SHELL_TEXT = [
 /** harness.md, Repair mode: the rules on the agent. */
 export const REPAIR_TEXT = [
 	"In repair mode, the agent MAY modify any file, run any shell command and use any tool the session has.",
+	"The rules of `S4` about a private detail apply in repair mode.",
 	"The agent SHOULD NOT use repair mode to work on the project.",
 	"Before modifying anything, the agent SHOULD align with the human on the repair.",
 	"The agent SHOULD NOT go beyond the agreed repair.",

@@ -1,5 +1,6 @@
 /** A project folder, a pi agent folder and a folder for the stored iterations on disk, for one test. */
 
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -63,7 +64,31 @@ export class Project {
 		return files;
 	}
 
+	/**
+	 * Makes the project a git repository. The repository's folder is not named `.git`, which a sandbox
+	 * may forbid to create; the variables lead git to it, also the git that the harness runs.
+	 */
+	initGit(): void {
+		Object.assign(process.env, {
+			GIT_DIR: join(this.base, "repository"),
+			GIT_WORK_TREE: this.dir,
+			GIT_CONFIG_GLOBAL: "/dev/null",
+			GIT_CONFIG_NOSYSTEM: "1",
+		});
+		this.git("init", "-q");
+	}
+
+	git(...args: string[]): string {
+		return execFileSync("git", args, { cwd: this.dir, encoding: "utf8", stdio: "pipe" });
+	}
+
+	/** The files git would add to a commit, relative to the project. */
+	untracked(): string[] {
+		return this.git("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean);
+	}
+
 	remove(): void {
+		for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]) delete process.env[name];
 		rmSync(this.base, { recursive: true, force: true });
 	}
 }

@@ -8,6 +8,7 @@
 
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ignoreArtifacts, trackedFiles } from "./git-ignore.ts";
 import { archivedPlan, type ScopePaths } from "./paths.ts";
 import { type EndStatus, endMark, markPlan, newPlan } from "./plan.ts";
 import { readSpecs } from "./spec-changes.ts";
@@ -40,6 +41,13 @@ export function startIteration(
 ): StartResult {
 	const undo: (() => void)[] = [];
 	try {
+		const tracked = trackedFiles(paths.root);
+		if (tracked.length > 0) {
+			return {
+				kind: "failed",
+				cause: `git tracks ${tracked.join(", ")} in ${paths.root}, so a commit could publish private details; \`git rm --cached\` stops the tracking and keeps the files`,
+			};
+		}
 		const template = readFileSync(paths.template, "utf8");
 		const plan = createExclusively(paths.plan);
 		if (plan === null) {
@@ -58,6 +66,7 @@ export function startIteration(
 		} finally {
 			closeSync(plan);
 		}
+		ignoreArtifacts(paths.root, undo);
 		writeStored(paths.stored, {
 			open: {
 				id,
